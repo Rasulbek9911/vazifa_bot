@@ -6,7 +6,7 @@ from django.utils import timezone
 from django.db.models import Count
 from django.core.paginator import Paginator
 
-from .models import Student, FollowUp, CallHistory, PaymentPlan, Payment, Course
+from .models import Student, FollowUp, CallHistory, PaymentPlan, Payment, Course, ExamCheck
 
 
 def logout_view(request):
@@ -52,6 +52,9 @@ def dashboard(request):
     complete_count = sum(1 for p in all_plans if sum(pay.amount for pay in p.payments.all()) >= p.total_amount and p.total_amount > 0)
     partial_count = sum(1 for p in all_plans if 0 < sum(pay.amount for pay in p.payments.all()) < p.total_amount)
 
+    exam_asked_count = ExamCheck.objects.exclude(took_exam='unknown').count()
+    exam_failed_count = ExamCheck.objects.filter(passed='no').count()
+
     return render(request, 'dashboard/home.html', {
         'total_unsubmitted': total_unsubmitted,
         'called_count': called_count,
@@ -63,6 +66,8 @@ def dashboard(request):
         'total_remaining': max(0, total_expected - total_paid),
         'complete_count': complete_count,
         'partial_count': partial_count,
+        'exam_asked_count': exam_asked_count,
+        'exam_failed_count': exam_failed_count,
     })
 
 

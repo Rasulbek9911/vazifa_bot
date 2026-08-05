@@ -121,6 +121,18 @@ def followup_list(request):
         groups_qs = groups_qs.filter(course_id=course_id)
     all_groups_list = list(groups_qs)
 
+    if tab == 'exam_check':
+        from .exam_views import exam_check_tab_context
+        exam_ctx = exam_check_tab_context(request, user, is_super, operator_groups)
+        return render(request, 'followup/list.html', {
+            'courses': courses, 'groups': all_groups_list,
+            'selected_course_id': course_id, 'selected_group_id': group_id,
+            'tab': tab, 'total_unsubmitted': 0, 'total_called': 0,
+            'total_not_called': 0, 'total_blocked': 0,
+            'is_super': is_super, 'can_block': can_block, 'operator_groups': operator_groups,
+            **exam_ctx,
+        })
+
     # --- BLOCKED studentlar (active_topics'ga bog'liq emas) ---
     blocked_qs = Student.objects.filter(is_blocked=True).distinct().prefetch_related('groups__course').order_by('full_name')
     if group_id:

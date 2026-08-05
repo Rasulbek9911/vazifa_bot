@@ -19,6 +19,8 @@ from django.urls import path, include
 from base_app.urls import followup_urlpatterns, payment_urlpatterns
 from base_app.dashboard_views import home, dashboard, call_history, delete_student, logout_view
 from base_app.report_views import group_matrix_report
+from base_app.exam_views import exam_analysis
+from base_app.miniapp_views import coins_miniapp
 
 urlpatterns = [
     path("", home, name="home"),
@@ -32,4 +34,6 @@ urlpatterns = [
     path("payments/", include((payment_urlpatterns, "payments"))),
     path("accounts/", include("django.contrib.auth.urls")),
     path("report/matrix/<str:token>/", group_matrix_report, name="report-matrix"),
+    path("imtihon-tahlili/", exam_analysis, name="exam-analysis"),
+    path("miniapp/coins/", coins_miniapp, name="coins-miniapp"),
 ]

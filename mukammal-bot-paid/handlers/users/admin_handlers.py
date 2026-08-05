@@ -2261,6 +2261,12 @@ def _registration_strategy_keyboard(callback_prefix):
     return keyboard
 
 
+def _task_type_label(task_type, has_assignments):
+    if has_assignments and task_type == "test":
+        return "🧪 Test + 📋 Maxsus topshiriq"
+    return "🧪 Test" if task_type == "test" else "📋 Maxsus topshiriq"
+
+
 async def _prompt_course_name(target):
     await target.answer(
         "➕ Yangi kurs yaratish\n\n"
@@ -2310,6 +2316,7 @@ async def process_course_name(message: types.Message, state: FSMContext):
     keyboard.add(
         InlineKeyboardButton("🧪 Test", callback_data="course_task_type_test"),
         InlineKeyboardButton("📋 Maxsus topshiriq", callback_data="course_task_type_assignment"),
+        InlineKeyboardButton("🧪📋 Ikkalasi ham", callback_data="course_task_type_both"),
     )
     await message.answer(
         f"✅ Kurs nomi: {name}\n\n"
@@ -2320,7 +2327,7 @@ async def process_course_name(message: types.Message, state: FSMContext):
 
 
 @dp.callback_query_handler(
-    lambda c: c.data in ("course_task_type_test", "course_task_type_assignment"),
+    lambda c: c.data in ("course_task_type_test", "course_task_type_assignment", "course_task_type_both"),
     state=AddCourseState.waiting_for_task_type,
 )
 async def process_course_task_type(callback: types.CallbackQuery, state: FSMContext):
@@ -2329,8 +2336,13 @@ async def process_course_task_type(callback: types.CallbackQuery, state: FSMCont
         await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
         return
 
-    task_type = "test" if callback.data == "course_task_type_test" else "assignment"
-    await state.update_data(task_type=task_type)
+    if callback.data == "course_task_type_both":
+        task_type, has_assignments = "test", True
+    elif callback.data == "course_task_type_assignment":
+        task_type, has_assignments = "assignment", False
+    else:
+        task_type, has_assignments = "test", False
+    await state.update_data(task_type=task_type, has_assignments=has_assignments)
 
     await callback.message.edit_text(
         "👥 Studentlar ro'yxatdan o'tganda qaysi guruhga qanday biriktirilsin?\n\n"
@@ -2359,11 +2371,13 @@ async def process_course_registration_strategy(callback: types.CallbackQuery, st
     strategy = callback.data[len("course_reg_strategy_"):]
     data = await state.get_data()
     task_type = data.get("task_type", "test")
+    has_assignments = data.get("has_assignments", False)
 
     from base_app.models import Course
 
     course = await sync_to_async(Course.objects.create)(
         name=data.get("name"), code=data.get("code"), task_type=task_type,
+        has_assignments=has_assignments,
         registration_strategy=strategy, is_active=True,
     )
 
@@ -2371,7 +2385,7 @@ async def process_course_registration_strategy(callback: types.CallbackQuery, st
         f"✅ Yangi kurs yaratildi!\n\n"
         f"📚 Nomi: {course.name}\n"
         f"🔑 Kodi: {course.code}\n"
-        f"📝 Vazifa turi: {'Test' if task_type == 'test' else 'Maxsus topshiriq'}\n"
+        f"📝 Vazifa turi: {_task_type_label(task_type, has_assignments)}\n"
         f"👥 Ro'yxatdan o'tish: {REGISTRATION_STRATEGY_LABELS[strategy]}\n\n"
         f"Endi “➕ Mavzu qo'shish” orqali mavzu, “👥 Guruhlarni boshqarish” orqali "
         f"shu kursga guruh(lar) qo'sha olasiz."
@@ -2406,6 +2420,7 @@ async def _render_course_detail(callback_message, course):
     keyboard = InlineKeyboardMarkup(row_width=1)
     keyboard.add(
         InlineKeyboardButton("✏️ Nomini o'zgartirish", callback_data=f"course_rename_{course.id}"),
+        InlineKeyboardButton("📝 Vazifa turini o'zgartirish", callback_data=f"course_tasktype_menu_{course.id}"),
         InlineKeyboardButton("👥 Ro'yxatdan o'tish tartibi", callback_data=f"course_strategy_menu_{course.id}"),
         InlineKeyboardButton(
             "🔴 Nofaollashtirish" if course.is_active else "🟢 Faollashtirish",
@@ -2417,12 +2432,71 @@ async def _render_course_detail(callback_message, course):
     await callback_message.edit_text(
         f"📚 <b>{course.name}</b>\n\n"
         f"🔑 Kodi: {course.code}\n"
-        f"📝 Vazifa turi: {'Test' if course.task_type == 'test' else 'Maxsus topshiriq'}\n"
+        f"📝 Vazifa turi: {_task_type_label(course.task_type, course.has_assignments)}\n"
         f"👥 Ro'yxatdan o'tish: {REGISTRATION_STRATEGY_LABELS[course.registration_strategy]}\n"
         f"Holati: {'🟢 Faol' if course.is_active else '🔴 Nofaol'}",
         parse_mode="HTML",
         reply_markup=keyboard,
     )
+
+
+@dp.callback_query_handler(lambda c: c.data.startswith("course_tasktype_menu_"), state="*")
+async def course_tasktype_menu(callback: types.CallbackQuery, state: FSMContext):
+    if str(callback.from_user.id) not in ADMINS:
+        await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
+        return
+
+    from base_app.models import Course
+
+    course_id = int(callback.data.split("_")[-1])
+    course = await sync_to_async(Course.objects.get)(id=course_id)
+
+    current = "both" if (course.task_type == "test" and course.has_assignments) else course.task_type
+
+    options = [
+        ("test", "🧪 Test"),
+        ("assignment", "📋 Maxsus topshiriq"),
+        ("both", "🧪📋 Ikkalasi ham"),
+    ]
+    keyboard = InlineKeyboardMarkup(row_width=1)
+    for key, label in options:
+        mark = "✅ " if key == current else ""
+        keyboard.add(InlineKeyboardButton(f"{mark}{label}", callback_data=f"course_tasktype_set_{course.id}:{key}"))
+    keyboard.add(InlineKeyboardButton("⬅️ Orqaga", callback_data=f"course_manage_{course.id}"))
+
+    await callback.message.edit_text(
+        f"📝 <b>{course.name}</b> — vazifa turi\n\n"
+        f"🧪 Test — studentlar faqat test yuboradi\n"
+        f"📋 Maxsus topshiriq — studentlar faqat fayl/rasm yuboradi\n"
+        f"🧪📋 Ikkalasi ham — studentlar ham test, ham maxsus topshiriq yubora oladi",
+        parse_mode="HTML",
+        reply_markup=keyboard,
+    )
+    await callback.answer()
+
+
+@dp.callback_query_handler(lambda c: c.data.startswith("course_tasktype_set_"), state="*")
+async def course_tasktype_set(callback: types.CallbackQuery, state: FSMContext):
+    if str(callback.from_user.id) not in ADMINS:
+        await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
+        return
+
+    from base_app.models import Course
+
+    payload = callback.data[len("course_tasktype_set_"):]
+    course_id_str, key = payload.split(":", 1)
+    course = await sync_to_async(Course.objects.get)(id=int(course_id_str))
+
+    if key == "both":
+        course.task_type, course.has_assignments = "test", True
+    elif key == "assignment":
+        course.task_type, course.has_assignments = "assignment", False
+    else:
+        course.task_type, course.has_assignments = "test", False
+    await sync_to_async(course.save)()
+
+    await _render_course_detail(callback.message, course)
+    await callback.answer("✅ Vazifa turi o'zgartirildi")
 
 
 @dp.callback_query_handler(lambda c: c.data.startswith("course_strategy_menu_"), state="*")

@@ -2,6 +2,8 @@
 Reyting (tanga) handler: 🏆 Reyting tugmasi
 """
 import aiohttp
+import pytz
+from datetime import datetime
 from aiogram import types
 from aiogram.dispatcher import FSMContext
 from data.config import ADMINS, API_BASE_URL
@@ -9,6 +11,13 @@ from loader import dp, bot
 from asgiref.sync import sync_to_async
 from filters.is_private import IsPrivate
 from handlers.users.admin_handlers import MONTH_NAMES_UZ
+
+TASHKENT_TZ = pytz.timezone("Asia/Tashkent")
+
+
+def _current_year_month():
+    now = datetime.now(TASHKENT_TZ)
+    return now.year, now.month
 
 
 MEDAL = {1: "🥇", 2: "🥈", 3: "🥉"}
@@ -145,41 +154,12 @@ async def _get_my_coin_months(telegram_id: str):
 
 def _build_my_coins_kb(months: list) -> types.InlineKeyboardMarkup:
     kb = types.InlineKeyboardMarkup(row_width=2)
-    kb.add(types.InlineKeyboardButton("📋 Barcha vaqt", callback_data="mycoins_all"))
     for d in months:
         kb.add(types.InlineKeyboardButton(
             f"📅 {MONTH_NAMES_UZ[d.month]} {d.year}",
             callback_data=f"mycoins_{d.year}_{d.month}"
         ))
     return kb
-
-
-async def _build_all_time_coins_text(telegram_id: str, full_name: str, wallets: list) -> str:
-    lines = [f"🪙 <b>Tangalarim — {full_name}</b>\n"]
-
-    # Har bir kurs uchun rank ham olamiz
-    async with aiohttp.ClientSession() as session:
-        for w in wallets:
-            url = f"{API_BASE_URL}/coins/leaderboard/?course_id={w['course_id']}&telegram_id={telegram_id}"
-            async with session.get(url) as resp2:
-                lb = await resp2.json() if resp2.status == 200 else {}
-
-            my_rank = lb.get("my_rank")
-            rank_text = f"#{my_rank}" if my_rank else "600+"
-
-            streak_bar = "🔥" * min(w["current_streak"], 10)
-            if w["current_streak"] > 10:
-                streak_bar += f"+{w['current_streak'] - 10}"
-
-            lines.append(
-                f"📚 <b>{w['course_name']}</b>\n"
-                f"  💰 Jami: <b>{w['total_coins']}</b> 🪙\n"
-                f"  🔥 Streak: <b>{w['current_streak']}</b>  |  Rekord: <b>{w['longest_streak']}</b>\n"
-                f"  {streak_bar}\n"
-                f"  📍 Reyting o'rni: <b>{rank_text}</b>"
-            )
-
-    return "\n\n".join(lines)
 
 
 async def _build_month_coins_text(
@@ -223,9 +203,11 @@ async def _build_month_coins_text(
 @dp.message_handler(IsPrivate(), lambda msg: msg.text == "🪙 Tangalarim")
 async def show_my_coins(message: types.Message):
     telegram_id = str(message.from_user.id)
+    year, month = _current_year_month()
 
     async with aiohttp.ClientSession() as session:
-        async with session.get(f"{API_BASE_URL}/coins/my/?telegram_id={telegram_id}") as resp:
+        url = f"{API_BASE_URL}/coins/my/?telegram_id={telegram_id}&year={year}&month={month}"
+        async with session.get(url) as resp:
             if resp.status == 404:
                 await message.answer("❌ Siz ro'yxatdan o'tmagansiz. /start ni bosing.")
                 return
@@ -244,34 +226,13 @@ async def show_my_coins(message: types.Message):
         )
         return
 
-    text = await _build_all_time_coins_text(telegram_id, full_name, wallets)
+    monthly_reset_enabled = data.get("monthly_reset_enabled", False)
+    text = await _build_month_coins_text(telegram_id, full_name, wallets, year, month, monthly_reset_enabled)
     months = await _get_my_coin_months(telegram_id)
     await message.answer(text, parse_mode="HTML", reply_markup=_build_my_coins_kb(months))
 
 
-@dp.callback_query_handler(lambda c: c.data == "mycoins_all")
-async def mycoins_all_time(callback: types.CallbackQuery):
-    telegram_id = str(callback.from_user.id)
-    await callback.answer("⏳ Yuklanmoqda...")
-
-    async with aiohttp.ClientSession() as session:
-        async with session.get(f"{API_BASE_URL}/coins/my/?telegram_id={telegram_id}") as resp:
-            if resp.status != 200:
-                await callback.message.answer("❌ Ma'lumot olishda xatolik.")
-                return
-            data = await resp.json()
-
-    wallets = data.get("wallets", [])
-    full_name = data.get("full_name", "")
-    text = await _build_all_time_coins_text(telegram_id, full_name, wallets)
-    months = await _get_my_coin_months(telegram_id)
-    try:
-        await callback.message.edit_text(text, parse_mode="HTML", reply_markup=_build_my_coins_kb(months))
-    except Exception:
-        await callback.message.answer(text, parse_mode="HTML", reply_markup=_build_my_coins_kb(months))
-
-
-@dp.callback_query_handler(lambda c: c.data.startswith("mycoins_") and c.data != "mycoins_all")
+@dp.callback_query_handler(lambda c: c.data.startswith("mycoins_"))
 async def mycoins_month_filter(callback: types.CallbackQuery):
     _, year_str, month_str = callback.data.split("_")
     year, month = int(year_str), int(month_str)

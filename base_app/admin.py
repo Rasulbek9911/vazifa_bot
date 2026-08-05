@@ -9,7 +9,7 @@ from django.contrib.auth.models import User
 import csv
 from .models import (
     Course, Group, Student, Topic, Task, AttendanceSession, Attendance, FollowUp,
-    OperatorProfile, CoinWallet, CoinTransaction,
+    OperatorProfile, CoinWallet, CoinTransaction, ExamCheck,
 )
 
 
@@ -778,6 +778,14 @@ class FollowUpAdmin(admin.ModelAdmin):
     ordering = ('-called_at',)
 
 
+class ExamCheckAdmin(admin.ModelAdmin):
+    list_display = ('student', 'course', 'took_exam', 'passed', 'asked_by', 'asked_at')
+    list_filter = ('course', 'took_exam', 'passed')
+    search_fields = ('student__full_name', 'student__telegram_id')
+    readonly_fields = ('created_at', 'updated_at')
+    ordering = ('-updated_at',)
+
+
 class CoinTransactionInline(admin.TabularInline):
     model = CoinTransaction
     extra = 0
@@ -834,5 +842,6 @@ admin.site.register(Task, TaskAdmin)
 admin.site.register(AttendanceSession, AttendanceSessionAdmin)
 admin.site.register(Attendance, AttendanceAdmin)
 admin.site.register(FollowUp, FollowUpAdmin)
+admin.site.register(ExamCheck, ExamCheckAdmin)
 admin.site.register(CoinWallet, CoinWalletAdmin)
 admin.site.register(CoinTransaction, CoinTransactionAdmin)

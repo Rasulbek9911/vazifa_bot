@@ -1299,6 +1299,7 @@ class LeaderboardView(APIView):
                     })
 
         top10 = ranked[:10]
+        show_full = request.query_params.get('full') == '1'
 
         my_rank = None
         my_coins = 0
@@ -1336,13 +1337,16 @@ class LeaderboardView(APIView):
                 except Student.DoesNotExist:
                     pass
 
-        return Response({
+        response_data = {
             "top10": top10,
             "my_rank": my_rank,
             "my_coins": my_coins,
             "my_streak": my_streak,
             "my_longest_streak": my_longest,
-        })
+        }
+        if show_full:
+            response_data["ranked"] = ranked
+        return Response(response_data)
 
 
 class StudentWalletView(APIView):
@@ -1396,6 +1400,25 @@ class StudentWalletView(APIView):
             response["period_total"] = period_total
             response["monthly_reset_enabled"] = is_monthly_streak_enabled(year, month)
         return Response(response)
+
+
+class CoinMonthsView(APIView):
+    """
+    Kurs bo'yicha tanga tranzaksiyalari mavjud oylar ro'yxati (reyting filter uchun)
+    GET /api/coins/months/?course_id=1
+    Response: {"months": [{"year": 2026, "month": 8}, {"year": 2026, "month": 7}, ...]}  (DESC)
+    """
+
+    def get(self, request):
+        course_id = request.query_params.get('course_id')
+        if not course_id:
+            return Response({"error": "course_id kerak"}, status=status.HTTP_400_BAD_REQUEST)
+
+        dates = CoinTransaction.objects.filter(
+            wallet__course_id=course_id
+        ).dates('topic__activated_at', 'month', order='DESC')
+
+        return Response({"months": [{"year": d.year, "month": d.month} for d in dates]})
 
 
 class AdminLeaderboardView(APIView):

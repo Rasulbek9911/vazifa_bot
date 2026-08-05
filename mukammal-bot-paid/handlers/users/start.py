@@ -6,6 +6,7 @@ from data.config import ADMINS, API_BASE_URL
 from loader import dp, bot
 from asgiref.sync import sync_to_async
 from utils.safe_send_message import safe_send_message
+from keyboards.default.vazifa_keyboard import build_vazifa_keyboard
 
 # Global umumiy guruh linki
 GENERAL_GROUP_INVITE_LINK = None
@@ -230,7 +231,10 @@ async def process_file(message: types.Message, state: FSMContext):
                 topic_title = data["topic"]["title"]
 
                 # ✅ Studenta javob
-                await message.answer("✅ Vazifangiz yuborildi!", reply_markup=vazifa_key)
+                await message.answer(
+                    "✅ Vazifangiz yuborildi!",
+                    reply_markup=await build_vazifa_keyboard(message.from_user.id),
+                )
 
                 # ✅ Admin uchun inline keyboard
                 kb = InlineKeyboardMarkup(row_width=3)

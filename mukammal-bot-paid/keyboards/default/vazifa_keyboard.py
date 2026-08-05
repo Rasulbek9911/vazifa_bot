@@ -1,5 +1,21 @@
-from aiogram.types import ReplyKeyboardMarkup, KeyboardButton
+from aiogram.types import ReplyKeyboardMarkup, KeyboardButton, WebAppInfo
 from asgiref.sync import sync_to_async
+
+COINS_WEBAPP_URL = "https://vazifa.matematikapro.uz/miniapp/coins/"
+
+
+def _coins_button(telegram_id=None) -> KeyboardButton:
+    url = COINS_WEBAPP_URL
+    if telegram_id is not None:
+        url = f"{COINS_WEBAPP_URL}?telegram_id={telegram_id}"
+    return KeyboardButton(text='🪙 Tangalarim', web_app=WebAppInfo(url=url))
+
+
+def _rating_button(telegram_id=None) -> KeyboardButton:
+    url = f"{COINS_WEBAPP_URL}?view=rating"
+    if telegram_id is not None:
+        url += f"&telegram_id={telegram_id}"
+    return KeyboardButton(text='🏆 Reyting', web_app=WebAppInfo(url=url))
 
 vazifa_key = ReplyKeyboardMarkup(
     keyboard = [
@@ -9,11 +25,11 @@ vazifa_key = ReplyKeyboardMarkup(
         ],
         [
             KeyboardButton(text='👤 Profil'),
-            KeyboardButton(text='🏆 Reyting'),
+            _rating_button(),
         ],
         [
             KeyboardButton(text='📊 Natijalarim'),
-            KeyboardButton(text='🪙 Tangalarim'),
+            _coins_button(),
         ],
     ],
     resize_keyboard=True
@@ -49,11 +65,11 @@ async def build_vazifa_keyboard(telegram_id) -> ReplyKeyboardMarkup:
             first_row,
             [
                 KeyboardButton(text='👤 Profil'),
-                KeyboardButton(text='🏆 Reyting'),
+                _rating_button(telegram_id),
             ],
             [
                 KeyboardButton(text='📊 Natijalarim'),
-                KeyboardButton(text='🪙 Tangalarim'),
+                _coins_button(telegram_id),
             ],
         ],
         resize_keyboard=True

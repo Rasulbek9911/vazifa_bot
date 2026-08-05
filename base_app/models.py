@@ -527,3 +527,41 @@ class MonthlyStreakSetting(models.Model):
 
     def __str__(self):
         return f"{self.year}-{self.month:02d} ({'on' if self.enabled else 'off'})"
+
+
+class ExamCheck(models.Model):
+    """Operator tomonidan so'ralgan joriy imtihon holati (student+kurs bo'yicha bitta yozuv)"""
+
+    TOOK_CHOICES = [
+        ('unknown', "So'ralmagan"),
+        ('yes', "Topshirdi"),
+        ('no', "Topshirmadi"),
+    ]
+    PASSED_CHOICES = [
+        ('unknown', "Noma'lum"),
+        ('yes', "O'tdi"),
+        ('no', "O'tmadi"),
+    ]
+
+    student = models.ForeignKey(Student, on_delete=models.CASCADE, related_name='exam_checks')
+    course = models.ForeignKey(Course, on_delete=models.CASCADE, related_name='exam_checks')
+
+    took_exam = models.CharField(max_length=10, choices=TOOK_CHOICES, default='unknown')
+    passed = models.CharField(max_length=10, choices=PASSED_CHOICES, default='unknown')
+    note = models.TextField(blank=True, default='')
+
+    asked_by = models.ForeignKey(
+        'auth.User', on_delete=models.SET_NULL, null=True, blank=True, related_name='exam_checks_asked'
+    )
+    asked_at = models.DateTimeField(null=True, blank=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = ('student', 'course')
+        verbose_name = "Imtihon holati"
+        verbose_name_plural = "Imtihon holatlari"
+
+    def __str__(self):
+        return f"{self.student.full_name} — {self.get_took_exam_display()} / {self.get_passed_display()}"

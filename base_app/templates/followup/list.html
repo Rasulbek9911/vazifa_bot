@@ -213,6 +213,13 @@
       </a>
     </li>
     {% endif %}
+    <li class="nav-item">
+      <a class="nav-link {% if tab == 'exam_check' %}active{% endif %}"
+         href="?tab=exam_check{% if selected_course_id %}&course_id={{ selected_course_id }}{% endif %}{% if selected_group_id %}&group_id={{ selected_group_id }}{% endif %}{% if request.GET.q %}&q={{ request.GET.q }}{% endif %}">
+        🎓 Imtihon holati
+        {% if tab == 'exam_check' %}<span class="badge ms-1 bg-secondary">{{ total_exam }}</span>{% endif %}
+      </a>
+    </li>
   </ul>
 
   <!-- Table -->
@@ -260,6 +267,78 @@
                 <span class="blocked-badge d-block mb-1">🚫 Bloklangan</span>
                 <button class="btn btn-unblock btn-sm" onclick="toggleBlock({{ item.student.id }}, false)">
                   ✅ Ochish
+                </button>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% elif tab == 'exam_check' %}
+      <div class="d-flex align-items-center gap-2 flex-wrap px-3 pt-3">
+        <a href="?tab=exam_check{% if selected_group_id %}&group_id={{ selected_group_id }}{% endif %}" class="badge {% if not exam_status_filter %}bg-primary{% else %}bg-light text-dark{% endif %} text-decoration-none">Hammasi ({{ exam_counts.total }})</a>
+        <a href="?tab=exam_check&exam_status=not_asked{% if selected_group_id %}&group_id={{ selected_group_id }}{% endif %}" class="badge {% if exam_status_filter == 'not_asked' %}bg-primary{% else %}bg-light text-dark{% endif %} text-decoration-none">So'ralmagan ({{ exam_counts.not_asked }})</a>
+        <a href="?tab=exam_check&exam_status=not_taken{% if selected_group_id %}&group_id={{ selected_group_id }}{% endif %}" class="badge {% if exam_status_filter == 'not_taken' %}bg-primary{% else %}bg-light text-dark{% endif %} text-decoration-none">Topshirmagan ({{ exam_counts.not_taken }})</a>
+        <a href="?tab=exam_check&exam_status=passed{% if selected_group_id %}&group_id={{ selected_group_id }}{% endif %}" class="badge {% if exam_status_filter == 'passed' %}bg-success{% else %}bg-light text-dark{% endif %} text-decoration-none">O'tgan ({{ exam_counts.passed }})</a>
+        <a href="?tab=exam_check&exam_status=failed{% if selected_group_id %}&group_id={{ selected_group_id }}{% endif %}" class="badge {% if exam_status_filter == 'failed' %}bg-danger{% else %}bg-light text-dark{% endif %} text-decoration-none">O'tmagan ({{ exam_counts.failed }})</a>
+      </div>
+      <div class="table-responsive">
+        <table class="table mb-0" id="mainTable">
+          <thead>
+            <tr>
+              <th class="ps-3">#</th>
+              <th>F.I.Sh</th>
+              <th>Telefon</th>
+              <th>Guruh</th>
+              <th>Topshirdimi</th>
+              <th>O'tdimi</th>
+              <th>Izoh</th>
+              <th class="pe-3">Amal</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for item in students_data %}
+            <tr id="row-{{ item.student.id }}">
+              <td class="ps-3 text-muted small align-middle">
+                {% with offset=page.start_index|add:forloop.counter0 %}{{ offset }}{% endwith %}
+              </td>
+              <td class="align-middle">
+                <div class="fw-semibold">{{ item.student.full_name }}</div>
+                <div class="text-muted small">{{ item.course.name }}</div>
+              </td>
+              <td class="align-middle">
+                {% if item.student.phone %}
+                  <a href="tel:{{ item.student.phone }}" class="text-decoration-none fw-semibold" style="color:#1a237e">📞 {{ item.student.phone }}</a>
+                {% else %}
+                  <span class="text-muted small">—</span>
+                {% endif %}
+              </td>
+              <td class="align-middle" style="max-width:160px">
+                {% for g in item.groups_list %}<span class="group-tag">{{ g.name }}</span>{% endfor %}
+              </td>
+              <td class="align-middle" id="exam-took-{{ item.student.id }}">
+                {% if item.took_exam == 'yes' %}<span class="badge-complete">✅ Topshirdi</span>
+                {% elif item.took_exam == 'no' %}<span class="badge-unpaid">❌ Topshirmadi</span>
+                {% else %}<span class="badge-noplan">❓ So'ralmagan</span>{% endif %}
+              </td>
+              <td class="align-middle" id="exam-passed-{{ item.student.id }}">
+                {% if item.passed == 'yes' %}<span class="badge-complete">✅ O'tdi</span>
+                {% elif item.passed == 'no' %}<span class="badge-unpaid">❌ O'tmadi</span>
+                {% else %}<span class="badge-noplan">— </span>{% endif %}
+              </td>
+              <td class="align-middle" id="exam-note-{{ item.student.id }}" style="max-width:220px">
+                {% if item.exam_check.note %}<div class="note-text">📝 {{ item.exam_check.note }}</div>{% endif %}
+                {% if item.exam_check.asked_by %}
+                  <div class="op-badge mt-1">{{ item.exam_check.asked_by.get_full_name|default:item.exam_check.asked_by.username }} — {{ item.exam_check.asked_at|date:"d.m.Y" }}</div>
+                {% endif %}
+              </td>
+              <td class="pe-3 align-middle">
+                <button class="btn btn-call btn-sm"
+                        onclick="openExamModal({{ item.student.id }}, '{{ item.student.full_name|escapejs }}', {{ item.course.id }}, '{{ item.took_exam }}', '{{ item.passed }}', '{{ item.exam_check.note|default:""|escapejs }}')">
+                  ✏️ Belgilash
+                </button>
+                <button class="btn btn-tg btn-sm" title="Telegramda yozish" onclick="openTg({{ item.student.id }})">
+                  <i class="bi bi-telegram"></i>
                 </button>
               </td>
             </tr>
@@ -406,10 +485,11 @@
       {% endif %}{# tab == 'blocked' #}
       {% else %}
       <div class="text-center py-5 text-muted">
-        <div style="font-size:3rem">{% if tab == 'called_pending' %}🎉{% elif tab == 'blocked' %}🚫{% else %}✅{% endif %}</div>
+        <div style="font-size:3rem">{% if tab == 'called_pending' %}🎉{% elif tab == 'blocked' %}🚫{% elif tab == 'exam_check' %}🎓{% else %}✅{% endif %}</div>
         <div class="mt-2 fw-semibold">
           {% if tab == 'called_pending' %}Chaqirilgan talabalarning barchasi vazifa bajardi!
           {% elif tab == 'blocked' %}Bloklangan studentlar yo'q
+          {% elif tab == 'exam_check' %}Bu filtrga mos studentlar topilmadi
           {% else %}Barcha talabalar qo'ng'iroq qilingan yoki vazifa bajargan!{% endif %}
         </div>
       </div>
@@ -422,7 +502,7 @@
   <div class="d-flex justify-content-between align-items-center mt-3">
     <div class="text-muted small">
       {{ page.start_index }}–{{ page.end_index }} /
-      {% if tab == 'called_pending' %}{{ total_called }}{% elif tab == 'blocked' %}{{ total_blocked }}{% else %}{{ total_not_called }}{% endif %} ta talaba
+      {% if tab == 'called_pending' %}{{ total_called }}{% elif tab == 'blocked' %}{{ total_blocked }}{% elif tab == 'exam_check' %}{{ total_exam }}{% else %}{{ total_not_called }}{% endif %} ta talaba
     </div>
     <nav>
       <ul class="pagination pagination-sm mb-0">
@@ -487,6 +567,42 @@
   </div>
 </div>
 
+<!-- Imtihon holati Modal -->
+<div class="modal fade" id="examModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <div class="modal-header border-0 pb-1">
+        <h5 class="modal-title fw-bold" id="examModalTitle"></h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Imtihonga topshirdimi?</label>
+          <select id="examTookSelect" class="form-select form-select-sm">
+            <option value="unknown">❓ So'ralmagan</option>
+            <option value="yes">✅ Topshirdi</option>
+            <option value="no">❌ Topshirmadi</option>
+          </select>
+        </div>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">O'tdimi?</label>
+          <select id="examPassedSelect" class="form-select form-select-sm">
+            <option value="unknown">❓ Noma'lum</option>
+            <option value="yes">✅ O'tdi</option>
+            <option value="no">❌ O'tmadi</option>
+          </select>
+        </div>
+        <label class="form-label small fw-semibold">Izoh <span class="text-muted fw-normal">(ixtiyoriy)</span></label>
+        <textarea id="examNoteInput" class="form-control" rows="3" placeholder="Masalan: 2-urinishda topshiradi..."></textarea>
+      </div>
+      <div class="modal-footer border-0 pt-0">
+        <button type="button" class="btn btn-light" data-bs-dismiss="modal">Bekor qilish</button>
+        <button type="button" class="btn btn-call px-4" id="examSaveBtn" onclick="saveExamCheck()">✅ Saqlash</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
 <script>
 const CSRF = '{{ csrf_token }}';
@@ -494,9 +610,13 @@ let currentStudentId = null;
 let callModal = null;
 let isRecall = false;
 let isForce = false;
+let examModal = null;
+let currentExamStudentId = null;
+let currentExamCourseId = null;
 
 document.addEventListener('DOMContentLoaded', () => {
   callModal = new bootstrap.Modal(document.getElementById('callModal'));
+  examModal = new bootstrap.Modal(document.getElementById('examModal'));
 });
 
 async function openModal(studentId, name, existingNote, recall, warnToday) {
@@ -645,6 +765,58 @@ async function toggleBlock(studentId, block) {
     if (!data.ok) { alert(data.error || 'Xatolik'); return; }
     removeRow(studentId);
   } catch(e) { alert('Xatolik: ' + e.message); }
+}
+
+function openExamModal(studentId, name, courseId, took, passed, note) {
+  currentExamStudentId = studentId;
+  currentExamCourseId = courseId;
+  document.getElementById('examModalTitle').textContent = '🎓 ' + name;
+  document.getElementById('examTookSelect').value = took || 'unknown';
+  document.getElementById('examPassedSelect').value = passed || 'unknown';
+  document.getElementById('examNoteInput').value = note || '';
+  examModal.show();
+}
+
+async function saveExamCheck() {
+  if (!currentExamStudentId) return;
+  const took_exam = document.getElementById('examTookSelect').value;
+  const passed = document.getElementById('examPassedSelect').value;
+  const note = document.getElementById('examNoteInput').value.trim();
+  const sid = currentExamStudentId;
+  const btn = document.getElementById('examSaveBtn');
+
+  try {
+    if (btn) { btn.disabled = true; btn.textContent = 'Saqlanmoqda...'; }
+
+    const res = await fetch(`/followup/exam-check/${sid}/`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF },
+      body: JSON.stringify({ course_id: currentExamCourseId, took_exam, passed, note }),
+    });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || 'Server xatosi');
+
+    const tookCell = document.getElementById('exam-took-' + sid);
+    const passedCell = document.getElementById('exam-passed-' + sid);
+    const noteCell = document.getElementById('exam-note-' + sid);
+    if (tookCell) tookCell.innerHTML =
+      took_exam === 'yes' ? '<span class="badge-complete">✅ Topshirdi</span>' :
+      took_exam === 'no' ? '<span class="badge-unpaid">❌ Topshirmadi</span>' :
+      '<span class="badge-noplan">❓ So\'ralmagan</span>';
+    if (passedCell) passedCell.innerHTML =
+      passed === 'yes' ? '<span class="badge-complete">✅ O\'tdi</span>' :
+      passed === 'no' ? '<span class="badge-unpaid">❌ O\'tmadi</span>' :
+      '<span class="badge-noplan">— </span>';
+    if (noteCell) noteCell.innerHTML =
+      (note ? '<div class="note-text">📝 ' + escHtml(note) + '</div>' : '') +
+      '<div class="op-badge mt-1">' + escHtml(data.asked_by) + ' — ' + data.asked_at.split(' ')[0] + '</div>';
+
+    examModal.hide();
+  } catch (e) {
+    alert('Xatolik: ' + e.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '✅ Saqlash'; }
+  }
 }
 </script>
 </body>
