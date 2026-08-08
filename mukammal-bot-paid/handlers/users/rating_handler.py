@@ -6,7 +6,7 @@ import pytz
 from datetime import datetime
 from aiogram import types
 from aiogram.dispatcher import FSMContext
-from data.config import ADMINS, API_BASE_URL
+from data.config import ADMINS, API_BASE_URL, ADMIN_USERNAME
 from loader import dp, bot
 from asgiref.sync import sync_to_async
 from filters.is_private import IsPrivate
@@ -89,7 +89,7 @@ async def show_rating_menu(message: types.Message):
     if not courses:
         await message.answer(
             "⚠️ Sizga faol kurs biriktirilmagan.\n\n"
-            "📞 Admin bilan bog'laning: @A_Fayziev"
+            f"📞 Admin bilan bog'laning: @{ADMIN_USERNAME}"
         )
         return
 

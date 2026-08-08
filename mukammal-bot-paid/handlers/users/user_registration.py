@@ -24,7 +24,7 @@ from base_app.models import Group, Student
 from django.db import close_old_connections
 from asgiref.sync import sync_to_async
 
-from data.config import ADMINS, ATTESTATSIYA_ADMIN
+from data.config import ADMINS, ATTESTATSIYA_ADMIN, ADMIN_USERNAME
 from keyboards.default.vazifa_keyboard import admin_key, cancel_key, build_vazifa_keyboard
 from loader import dp, bot
 from states.register_state import RegisterState
@@ -107,7 +107,7 @@ REGIONS = {
     ],
 }
 
-ADMIN_CONTACT = "@A_Fayziev"
+ADMIN_CONTACT = f"@{ADMIN_USERNAME}"
 
 
 # ---------------------------------------------------------------------------
