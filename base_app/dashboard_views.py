@@ -6,7 +6,7 @@ from django.utils import timezone
 from django.db.models import Count
 from django.core.paginator import Paginator
 
-from .models import Student, FollowUp, CallHistory, PaymentPlan, Payment, Course, ExamCheck
+from .models import Student, FollowUp, CallHistory, PaymentPlan, Payment, Course, ExamCheck, Expense
 
 
 def logout_view(request):
@@ -55,6 +55,10 @@ def dashboard(request):
     exam_asked_count = ExamCheck.objects.exclude(took_exam='unknown').count()
     exam_failed_count = ExamCheck.objects.filter(passed='no').count()
 
+    this_month_expenses = Expense.objects.filter(spent_at__year=now.year, spent_at__month=now.month)
+    expense_month_total = sum(e.amount for e in this_month_expenses)
+    expense_month_count = this_month_expenses.count()
+
     return render(request, 'dashboard/home.html', {
         'total_unsubmitted': total_unsubmitted,
         'called_count': called_count,
@@ -68,6 +72,8 @@ def dashboard(request):
         'partial_count': partial_count,
         'exam_asked_count': exam_asked_count,
         'exam_failed_count': exam_failed_count,
+        'expense_month_total': expense_month_total,
+        'expense_month_count': expense_month_count,
     })
 
 

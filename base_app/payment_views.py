@@ -76,7 +76,7 @@ def payment_list(request):
     else:
         target_course_ids = list(courses.values_list('id', flat=True))
 
-    rows = []
+    all_rows = []
     for student in students_qs:
         if search_q and search_q not in student.full_name.lower():
             continue
@@ -95,16 +95,15 @@ def payment_list(request):
         else:
             summary = {'paid': 0, 'remaining': 0, 'status': 'no_plan', 'payments': []}
 
-        if status_filter and summary['status'] != status_filter:
-            continue
-
-        rows.append({
+        all_rows.append({
             'student': student,
             'course': course_obj,
             'groups_list': student_grps,
             'plan': plan,
             'summary': summary,
         })
+
+    rows = [r for r in all_rows if not status_filter or r['summary']['status'] == status_filter]
 
     # Umumiy statistika
     all_plans = list(PaymentPlan.objects.prefetch_related('payments'))
@@ -120,10 +119,28 @@ def payment_list(request):
         if 0 < sum(pay.amount for pay in p.payments.all()) < p.total_amount
     )
     unpaid_count = sum(1 for p in all_plans if sum(pay.amount for pay in p.payments.all()) == 0)
-    no_plan_count = sum(1 for r in rows if r['summary']['status'] == 'no_plan')
+    no_plan_count = sum(1 for r in all_rows if r['summary']['status'] == 'no_plan')
 
     paginator = Paginator(rows, PAGE_SIZE)
     page = paginator.get_page(page_num)
+
+    base_params = request.GET.copy()
+    base_params.pop('status', None)
+    base_params.pop('page', None)
+
+    def qs_for_status(status_value):
+        params = base_params.copy()
+        if status_value:
+            params['status'] = status_value
+        return params.urlencode()
+
+    stat_links = {
+        'all': qs_for_status(None),
+        'complete': qs_for_status('complete'),
+        'partial': qs_for_status('partial'),
+        'unpaid': qs_for_status('unpaid'),
+        'no_plan': qs_for_status('no_plan'),
+    }
 
     return render(request, 'payment/list.html', {
         'rows': page.object_list,
@@ -142,6 +159,8 @@ def payment_list(request):
         'unpaid_count': unpaid_count,
         'no_plan_count': no_plan_count,
         'total_students': len(rows),
+        'total_all_students': len(all_rows),
+        'stat_links': stat_links,
     })
 
 

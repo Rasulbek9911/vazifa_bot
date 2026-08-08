@@ -11,6 +11,7 @@ from .views import (
 )
 from .followup_views import followup_list, followup_mark, followup_unmark, followup_tg_link, followup_lock, followup_block, followup_unblock
 from .payment_views import payment_list, payment_detail, payment_set_plan, payment_add, payment_delete
+from .expense_views import expense_list, expense_add, expense_delete, expense_category_add
 from .exam_views import exam_check_save
 
 urlpatterns = [
@@ -65,6 +66,13 @@ payment_urlpatterns = [
     path("<int:student_id>/set-plan/", payment_set_plan, name="payment-set-plan"),
     path("add/<int:plan_id>/", payment_add, name="payment-add"),
     path("delete/<int:payment_id>/", payment_delete, name="payment-delete"),
+]
+
+expense_urlpatterns = [
+    path("", expense_list, name="expense-list"),
+    path("add/", expense_add, name="expense-add"),
+    path("delete/<int:expense_id>/", expense_delete, name="expense-delete"),
+    path("category/add/", expense_category_add, name="expense-category-add"),
 ]
 
 followup_urlpatterns = [

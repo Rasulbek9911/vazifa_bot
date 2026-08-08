@@ -565,3 +565,40 @@ class ExamCheck(models.Model):
 
     def __str__(self):
         return f"{self.student.full_name} — {self.get_took_exam_display()} / {self.get_passed_display()}"
+
+
+class ExpenseCategory(models.Model):
+    """Xarajat kategoriyasi (superadmin o'zi qo'sha oladi)"""
+    name = models.CharField(max_length=50, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Xarajat kategoriyasi"
+        verbose_name_plural = "Xarajat kategoriyalari"
+        ordering = ['name']
+
+    def __str__(self):
+        return self.name
+
+
+class Expense(models.Model):
+    """Markaz xarajatlari (ijara, oylik, marketing va h.k.)"""
+
+    category = models.ForeignKey(
+        ExpenseCategory, on_delete=models.PROTECT, related_name='expenses'
+    )
+    amount = models.PositiveIntegerField(help_text="Xarajat summasi (so'm)")
+    spent_at = models.DateField(help_text="Xarajat sanasi")
+    note = models.TextField(blank=True, default='')
+    created_by = models.ForeignKey(
+        'auth.User', on_delete=models.SET_NULL, null=True, related_name='entered_expenses'
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Xarajat"
+        verbose_name_plural = "Xarajatlar"
+        ordering = ['-spent_at', '-created_at']
+
+    def __str__(self):
+        return f"{self.category.name}: {self.amount:,} so'm ({self.spent_at})"
