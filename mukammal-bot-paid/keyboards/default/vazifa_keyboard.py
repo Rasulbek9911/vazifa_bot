@@ -138,7 +138,7 @@ def _student_has_support_course(telegram_id) -> bool:
 
 
 async def build_vazifa_keyboard(telegram_id) -> ReplyKeyboardMarkup:
-    """Studentning kurslariga qarab 'Balans' tugmasini shartli qo'shadi"""
+    """Studentning kurslariga qarab 'To\'lovlarim' tugmasini shartli qo'shadi"""
     show_balance = await _student_has_bot_payment_course(telegram_id)
     show_support = await _student_has_support_course(telegram_id)
     # Admin bo'lsa reyting matn tugma (admin menyusi) — aks holda WebApp (Top 600).
@@ -153,7 +153,7 @@ async def build_vazifa_keyboard(telegram_id) -> ReplyKeyboardMarkup:
 
     third_row = [_ballarim_button(telegram_id)]  # '📊 Natijalarim' menyudan olib tashlangan
     if show_balance:
-        third_row.append(KeyboardButton(text='💰 Balans'))
+        third_row.append(KeyboardButton(text='💳 To\'lovlarim'))
     third_row.append(KeyboardButton(text='🛒 Kurs sotib olish'))
 
     rows = [

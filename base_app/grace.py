@@ -48,7 +48,7 @@ def grant_grace(student, course, days, user, outbox=None):
 
     links = reactivate_course_membership(plan)   # chiqarilgan bo'lsa tiklaydi, guruhda bo'lmasa havola beradi
     text = (f"⏳ {course.name} kursi uchun sizga <b>{until:%d.%m.%Y}</b> gacha imtiyozli muddat berildi.\n"
-            f"Shu sanagacha 💰 Balans bo'limidan to'lovni amalga oshiring, aks holda guruh va kanaldan chiqarilasiz.")
+            f"Shu sanagacha 💳 To'lovlarim bo'limidan to'lovni amalga oshiring, aks holda guruh va kanaldan chiqarilasiz.")
     if links:
         text += "\n\n" + "\n".join(links)
     if outbox is not None:

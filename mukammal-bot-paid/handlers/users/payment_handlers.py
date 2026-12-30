@@ -1,4 +1,4 @@
-"""'💰 Balans' bo'limi — bot orqali (Payme/Click) kurs to'lovi.
+"""'💳 To'lovlarim' bo'limi — bot orqali (Payme/Click) kurs to'lovi.
 
 Narx/chegirma admin panelda (PaymentPlan) belgilanadi, student esa bu yerda
 istagan summani (yoki to'liq qoldiqni) kiritib, Payme/Click orqali to'laydi.
@@ -82,7 +82,7 @@ def _balance_view(plan):
     deadline = plan.effective_deadline()
     deadline_str = deadline.strftime('%d.%m.%Y') if deadline else "—"
     text = (
-        f"💰 <b>Balans — {plan.course.name}</b>\n\n"
+        f"💳 <b>To'lov — {plan.course.name}</b>\n\n"
         f"Jami narx: <b>{plan.total_amount:,} so'm</b>\n"
         f"To'langan: <b>{plan.paid_total():,} so'm</b>\n"
         f"Qoldiq: <b>{remaining:,} so'm</b>\n\n"
@@ -128,47 +128,76 @@ async def _show_balance(target, state: FSMContext, course):
 
 
 @sync_to_async
-def _open_streams():
-    """Sotib olish mumkin bo'lgan oqimlar (sub-kurslar): faol kurs, bot-to'lov, qabul ochiq, tugamagan."""
+def _open_offers(student):
+    """Sotib olish mumkin takliflar: [(callback_data, nom, narx, boshlanish)].
+    Oqimlar (sub-kurs) + oddiy bot-kurslar (faol, qabul ochiq, 'sig'im bo'yicha' tartibli, oqimi yo'q, narxi bor)."""
     from datetime import date
-    from base_app.models import CourseStream
+    from base_app.models import Course, CourseStream
+    from base_app.pricing import price_for
+    today = date.today()
     out = []
+    for c in Course.objects.filter(is_active=True, payment_mode='bot', registration_open=True,
+                                   registration_strategy='capacity').exclude(streams__isnull=False):
+        if c.end_date and c.end_date < today:
+            continue
+        price = price_for(student, c)
+        if price:
+            out.append((f"buy_course:{c.id}", c.name, price, c.start_date))
     for st in CourseStream.objects.filter(
         is_active=True, registration_open=True, course__is_active=True, course__payment_mode='bot'
     ).select_related('course'):
         end = st.effective_end_date
-        if end and end < date.today():
+        if end and end < today:
             continue
-        out.append((st.id, st.name, st.price, st.start_date))
+        out.append((f"buy_stream:{st.id}", st.name, st.price, st.start_date))
     return out
 
 
 @sync_to_async
-def _buy_stream(telegram_id, stream_id):
-    """Talabaga oqim bo'yicha reja yaratadi va oqim guruhiga biriktiradi.
+def _buy_offer(telegram_id, kind, obj_id):
+    """Oqim yoki oddiy kurs bo'yicha reja yaratadi va guruhga biriktiradi.
     → (status, course_id|None, matn): status 'ok' | 'other' | 'error'."""
     from django.db import close_old_connections, transaction
-    from django.db.models import Count
-    from base_app.models import CourseStream, PaymentPlan, Student
+    from django.db.models import Count, F
+    from base_app.models import Course, CourseStream, Group, PaymentPlan, Student
+    from base_app.pricing import price_for
     close_old_connections()
     student = Student.objects.filter(telegram_id=str(telegram_id)).first()
-    stream = CourseStream.objects.select_related('course').filter(id=stream_id, is_active=True).first()
-    if not student or not stream:
-        return 'error', None, "Oqim yoki talaba topilmadi."
+    if not student:
+        return 'error', None, "Talaba topilmadi."
+    if kind == 'stream':
+        stream = CourseStream.objects.select_related('course').filter(id=obj_id, is_active=True).first()
+        if not stream:
+            return 'error', None, "Oqim topilmadi."
+        course, price, name = stream.course, stream.price, stream.name
+    else:
+        stream = None
+        course = Course.objects.filter(id=obj_id, is_active=True, payment_mode='bot').first()
+        if not course:
+            return 'error', None, "Kurs topilmadi."
+        price, name = price_for(student, course), course.name
+        if not price:
+            return 'error', None, "Bu kurs uchun narx belgilanmagan."
     with transaction.atomic():
-        plan = PaymentPlan.objects.filter(student=student, course=stream.course).first()
-        if plan and plan.stream_id != stream.id:
+        plan = PaymentPlan.objects.filter(student=student, course=course).first()
+        if plan and plan.stream_id != (stream.id if stream else None):
             other = plan.stream.name if plan.stream_id else "asosiy guruh"
             return 'other', None, (f"Siz bu kursda allaqachon <b>{other}</b> bo'yicha yozilgansiz. "
                                    f"Oqimni almashtirish uchun admin bilan bog'laning.")
+        already = student.groups.filter(course=course, stream=stream).exists()
+        group = None
+        if not already:
+            groups = (Group.objects.filter(course=course, stream=stream)
+                      .annotate(n=Count('enrolled_students')).order_by('id'))
+            group = next((g for g in groups if g.n < g.max_students), None)
+            if not group:
+                return 'error', None, "Hozircha bo'sh joy yo'q. Admin bilan bog'laning."
         if not plan:
-            PaymentPlan.objects.create(student=student, course=stream.course, stream=stream,
-                                       total_amount=stream.price, note=f"Oqim: {stream.name}")
-        if not student.groups.filter(stream=stream).exists():
-            group = (stream.groups.annotate(n=Count('enrolled_students')).order_by('n', 'id').first())
-            if group:
-                group.enrolled_students.add(student)
-    return 'ok', stream.course_id, ''
+            PaymentPlan.objects.create(student=student, course=course, stream=stream, total_amount=price,
+                                       note=f"Sotib olish: {name}")
+        if group:
+            group.enrolled_students.add(student)
+    return 'ok', course.id, ''
 
 
 @dp.message_handler(IsPrivate(), Text(equals='🛒 Kurs sotib olish'), state='*')
@@ -178,21 +207,22 @@ async def cmd_buy_course(message: types.Message, state: FSMContext):
     if not student:
         await message.answer("⚠️ Avval ro'yxatdan o'ting: /start")
         return
-    streams = await _open_streams()
-    if not streams:
+    offers = await _open_offers(student)
+    if not offers:
         await message.answer("ℹ️ Hozircha sotib olish uchun ochiq kurs yo'q.")
         return
     kb = types.InlineKeyboardMarkup(row_width=1)
-    for sid, name, price, start in streams:
-        kb.add(types.InlineKeyboardButton(
-            text=f"{name} — {price:,} so'm ({start:%d.%m.%Y} dan)", callback_data=f"buy_stream:{sid}"))
+    for cb, name, price, start in offers:
+        when = f" ({start:%d.%m.%Y} dan)" if start else ""
+        kb.add(types.InlineKeyboardButton(text=f"{name} — {price:,} so'm{when}", callback_data=cb))
     await message.answer("🛒 <b>Qaysi kursni sotib olmoqchisiz?</b>", parse_mode="HTML", reply_markup=kb)
 
 
-@dp.callback_query_handler(lambda c: c.data.startswith("buy_stream:"), state='*')
+@dp.callback_query_handler(lambda c: c.data.startswith(("buy_stream:", "buy_course:")), state='*')
 async def step_buy_stream(callback: types.CallbackQuery, state: FSMContext):
     await callback.answer()
-    status, course_id, msg = await _buy_stream(callback.from_user.id, int(callback.data.split(":")[1]))
+    kind, obj_id = callback.data.split(":")
+    status, course_id, msg = await _buy_offer(callback.from_user.id, kind.replace("buy_", ""), int(obj_id))
     if status != 'ok':
         await callback.message.answer(f"⚠️ {msg}", parse_mode="HTML")
         return
@@ -206,7 +236,7 @@ async def step_buy_stream(callback: types.CallbackQuery, state: FSMContext):
     await _show_balance(callback, state, await _get_course(course_id))
 
 
-@dp.message_handler(IsPrivate(), Text(equals='💰 Balans'), state='*')
+@dp.message_handler(IsPrivate(), lambda m: m.text in ("💳 To'lovlarim", '💰 Balans'), state='*')  # '💰 Balans' — eski klaviatura uchun
 async def cmd_balance(message: types.Message, state: FSMContext):
     await state.finish()
     student = await _get_student(message.from_user.id)
@@ -223,7 +253,7 @@ async def cmd_balance(message: types.Message, state: FSMContext):
         await _show_balance(message, state, courses[0])
         return
 
-    await message.answer("📚 <b>Qaysi kurs bo'yicha balansni ko'rmoqchisiz?</b>", parse_mode="HTML",
+    await message.answer("📚 <b>Qaysi kurs bo'yicha to'lov holatini ko'rmoqchisiz?</b>", parse_mode="HTML",
                           reply_markup=course_choice_keyboard(courses))
     await PaymentState.choosing_course.set()
 

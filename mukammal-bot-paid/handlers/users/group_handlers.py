@@ -626,10 +626,27 @@ async def group_id_command(message: types.Message):
 # qo'shilsa, lekin bu hali Student.groups'da bo'lmasa — avtomatik biriktiriladi.
 # Aks holda o'sha guruhning kursi uchun vazifa/mavzular ko'rinmay qoladi.
 
+async def _delete_service_message(message: types.Message):
+    """«X guruhga qo'shildi / chiqdi» xizmat xabarini o'chiradi (botda 'Xabarlarni o'chirish' huquqi kerak;
+    huquq yo'q bo'lsa jimgina o'tkazib yuboriladi)."""
+    try:
+        await message.delete()
+    except Exception as e:
+        print(f"⚠️ Xizmat xabarini o'chirib bo'lmadi (chat {message.chat.id}): {e}")
+
+
+@dp.message_handler(content_types=types.ContentTypes.LEFT_CHAT_MEMBER)
+async def delete_left_member_message(message: types.Message):
+    if message.chat.type in ("group", "supergroup"):
+        await _delete_service_message(message)
+
+
 @dp.message_handler(content_types=types.ContentTypes.NEW_CHAT_MEMBERS)
 async def sync_new_group_member(message: types.Message):
     if message.chat.type not in ("group", "supergroup"):
         return
+
+    await _delete_service_message(message)
 
     from base_app.models import Group, Student, CourseMembership
 
@@ -666,6 +683,55 @@ async def sync_new_group_member(message: types.Message):
             continue
         if linked_group_name:
             print(f"✅ {member.full_name} ({member.id}) avtomatik '{linked_group_name}' guruhiga biriktirildi")
+
+
+# ─── Bot guruh/kanalga qo'shilganda yoki huquqi o'zgarganda superadminlarga xabar ───────
+
+@dp.my_chat_member_handler()
+async def notify_bot_chat_status(update: types.ChatMemberUpdated):
+    import html
+    from data.config import ADMINS
+    from utils.safe_send_message import safe_send_message
+
+    chat = update.chat
+    if chat.type not in ("group", "supergroup", "channel"):
+        return
+    new = update.new_chat_member
+    kind = {"group": "Guruh", "supergroup": "Guruh", "channel": "Kanal"}[chat.type]
+    status = new.status
+    print(f"ℹ️ my_chat_member: {kind} '{chat.title}' ({chat.id}) — bot holati: {status}")
+
+    def yn(v):
+        return "✅" if v else "❌"
+
+    if status == "administrator":
+        lines = [
+            f"🤖 Bot <b>admin</b> qilindi/yangilandi\n",
+            f"{'📢' if chat.type == 'channel' else '👥'} {kind}: <b>{html.escape(chat.title or '')}</b>",
+            f"🆔 ID: <code>{chat.id}</code>",
+        ]
+        if chat.username:
+            lines.append(f"🔗 @{chat.username}")
+        lines.append(f"\n{yn(getattr(new, 'can_delete_messages', False))} Xabarlarni o'chirish")
+        lines.append(f"{yn(getattr(new, 'can_invite_users', False))} Foydalanuvchilarni taklif qilish")
+        lines.append(f"{yn(getattr(new, 'can_restrict_members', False))} A'zolarni cheklash/chiqarish")
+        if chat.type == "channel":
+            lines.append(f"{yn(getattr(new, 'can_post_messages', False))} Xabar yuborish")
+    elif status in ("member", "restricted"):
+        lines = [f"🤖 Bot {kind.lower()}ga qo'shildi (admin emas)\n",
+                 f"<b>{html.escape(chat.title or '')}</b>", f"🆔 ID: <code>{chat.id}</code>"]
+    elif status in ("left", "kicked"):
+        lines = [f"🤖 Bot {kind.lower()}dan chiqarildi\n",
+                 f"<b>{html.escape(chat.title or '')}</b>", f"🆔 ID: <code>{chat.id}</code>"]
+    else:
+        return
+
+    text = "\n".join(lines)
+    for admin_id in ADMINS:
+        try:
+            await safe_send_message(admin_id, text, parse_mode="HTML")
+        except Exception as e:
+            print(f"⚠️ my_chat_member xabarini {admin_id} ga yuborib bo'lmadi: {e}")
 
 
 # ─── Guruh/kanal a'zoligini kuzatish (CourseMembership) ────────────────────

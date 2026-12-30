@@ -678,12 +678,12 @@ async def check_course_payments(course_ids=None):
 
         # DIQQAT: bu yerda barcha guruhga biriktirilgan studentlarga ommaviy
         # PaymentPlan YARATILMAYDI (avval shunday edi, olib tashlandi) — chunki
-        # bu haqiqiy to'lov niyati bildirmagan (hech qachon 💰 Balansni
+        # bu haqiqiy to'lov niyati bildirmagan (hech qachon 💳 To'lovlarimni
         # ochmagan) studentlarni ham "Jami/To'lamagan" statistikasiga (dashboard)
         # qo'shib, raqamlarni ma'nosiz shishirar edi. Kirish nazorati
         # (has_valid_course_access) PaymentPlan yo'qligida ham to'g'ri ishlaydi
         # (reja yo'q = kirish yo'q), shuning uchun bu shart emas edi. Reja endi
-        # faqat HAQIQIY holatlarda yaratiladi: student 💰 Balansni ochganda
+        # faqat HAQIQIY holatlarda yaratiladi: student 💳 To'lovlarimni ochganda
         # (payment_handlers.py::_get_plan) yoki admin dashboardda qo'lda
         # belgilaganda.
 
@@ -751,7 +751,7 @@ async def check_course_payments(course_ids=None):
                 await safe_send_message(
                     plan.student.telegram_id,
                     f"❌ To'lov muddati tugagani uchun {plan.course.name} kursi guruhi/kanalidan chiqarildingiz.\n"
-                    f"💰 Balans bo'limidan to'lovni davom ettirsangiz, qayta qo'shilasiz.",
+                    f"💳 To'lovlarim bo'limidan to'lovni davom ettirsangiz, qayta qo'shilasiz.",
                 )
                 removed += 1
 
@@ -764,7 +764,7 @@ async def check_course_payments(course_ids=None):
                 await safe_send_message(
                     plan.student.telegram_id,
                     f"⚠️ {plan.course.name} kursidagi to'lov muddatingiz {deadline.strftime('%d.%m.%Y')} sanasida tugaydi ({days_left} kun qoldi).\n"
-                    f"Aks holda guruh va kanaldan chiqarilasiz. 💰 Balans bo'limidan yoki operator orqali to'lovni davom ettiring.",
+                    f"Aks holda guruh va kanaldan chiqarilasiz. 💳 To'lovlarim bo'limidan yoki operator orqali to'lovni davom ettiring.",
                 )
                 setattr(membership, field, timezone.now())
                 await sync_to_async(membership.save)(update_fields=[field])

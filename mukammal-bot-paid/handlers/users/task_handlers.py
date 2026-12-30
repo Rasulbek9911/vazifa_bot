@@ -239,7 +239,7 @@ async def _check_group_and_send_topics(message: types.Message, state: FSMContext
             courses_text = ", ".join(sorted(bot_unpaid_courses))
             msg += (
                 f"❌ <b>{courses_text}</b> guruhiga qo'shilish uchun avval to'lov qilishingiz kerak.\n"
-                f"💰 Balans bo'limidan to'lovni amalga oshiring.\n\n"
+                f"💳 To'lovlarim bo'limidan to'lovni amalga oshiring.\n\n"
             )
         if join_lines:
             msg += "⚠️ Siz ba'zi guruhlarga qo'shilmagansiz:\n\n" + "\n".join(join_lines) + "\n"
@@ -382,7 +382,7 @@ async def _check_payment_block(course_id: int, telegram_id) -> str | None:
         return None
     return (
         f"❌ To'lov muddati tugagani uchun <b>{course_name}</b> kursida vazifa yubora olmaysiz.\n\n"
-        f"💰 Balans bo'limidan to'lovni davom ettiring, shundan so'ng qaytadan urinib ko'ring."
+        f"💳 To'lovlarim bo'limidan to'lovni davom ettiring, shundan so'ng qaytadan urinib ko'ring."
     )
 
 

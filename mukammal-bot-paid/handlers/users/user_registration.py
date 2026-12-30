@@ -506,7 +506,7 @@ async def _group_rejoin_lines(telegram_id) -> str:
         text += (
             f"❌ <b>{courses_text}</b> guruhi/kanaliga qo'shilish uchun avval to'lov qilishingiz kerak "
             f"(yoki muddatingiz tugagan bo'lsa — uzaytiring).\n"
-            f"💰 Balans bo'limidan davom eting.\n\n"
+            f"💳 To'lovlarim bo'limidan davom eting.\n\n"
         )
     if join_lines:
         text += "⚠️ Siz hali quyidagi guruh(lar)ga qo'shilmagansiz:\n" + "\n".join(join_lines) + "\n\n"
@@ -572,7 +572,7 @@ async def _group_invite_or_paywall_line(group: dict, course_id, telegram_id) -> 
     """Kursga yozilgan studentga guruh linkini beradi — LEKIN payment_mode='bot' kursda
     to'lov/grace period yo'q bo'lsa (yangi, hech qachon to'lamagan student), link o'rniga
     nima uchun link yo'qligini va nima qilish kerakligini tushuntiradi (DB'dagi
-    Student.groups yozuvi baribir saqlanadi — shu orqali 💰 Balans ko'rinadi va
+    Student.groups yozuvi baribir saqlanadi — shu orqali 💳 To'lovlarim ko'rinadi va
     to'lovdan keyin link avtomatik yuboriladi)."""
     def _get():
         close_old_connections()
@@ -594,7 +594,7 @@ async def _group_invite_or_paywall_line(group: dict, course_id, telegram_id) -> 
         f"ℹ️ Siz <b>{course_name}</b> kursiga yozildingiz, lekin guruh va kanalga kirish uchun "
         f"avval to'lov qilish kerak.\n"
         f"{price_line}"
-        f"💰 <b>Balans</b> bo'limiga o'tib to'lovni amalga oshiring — to'lov tasdiqlangach guruh "
+        f"💳 <b>To'lovlarim</b> bo'limiga o'tib to'lovni amalga oshiring — to'lov tasdiqlangach guruh "
         f"havolasi shu yerga avtomatik yuboriladi.\n"
         f"{ask_line}\n"
     )
