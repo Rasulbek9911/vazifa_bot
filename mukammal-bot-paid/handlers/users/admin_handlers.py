@@ -2885,7 +2885,8 @@ async def course_payment_dates_start(callback: types.CallbackQuery, state: FSMCo
     course_id = int(callback.data.split("_")[-1])
     await state.update_data(pay_course_id=course_id)
     await callback.message.answer(
-        "📅 Kurs boshlanish sanasini yuboring (masalan: 01.09.2026):\n\n❌ Bekor qilish uchun /cancel"
+        "📅 Kurs boshlanish sanasini yuboring (masalan: 01.09.2026).\nO'zgartirmaslik uchun <code>-</code> yozing:\n\n❌ Bekor qilish uchun /cancel",
+        parse_mode="HTML"
     )
     await ManageCourseState.waiting_for_start_date.set()
     await callback.answer()
@@ -2893,10 +2894,15 @@ async def course_payment_dates_start(callback: types.CallbackQuery, state: FSMCo
 
 @dp.message_handler(IsPrivate(), state=ManageCourseState.waiting_for_start_date, user_id=ADMINS)
 async def course_payment_start_date_finish(message: types.Message, state: FSMContext):
-    date_val = _parse_date_uz(message.text)
-    if not date_val:
-        await message.answer("❌ Sana formati noto'g'ri. DD.MM.YYYY ko'rinishida yuboring:")
-        return
+    if (message.text or "").strip() == "-":
+        # "-" — boshlanish sanasi o'zgarmaydi, faqat tugash sanasi yoziladi
+        _c = await _load_course((await state.get_data()).get("pay_course_id"))
+        date_val = _c.start_date
+    else:
+        date_val = _parse_date_uz(message.text)
+        if not date_val:
+            await message.answer("❌ Sana formati noto'g'ri. DD.MM.YYYY ko'rinishida yuboring (yoki o'zgartirmaslik uchun <code>-</code>):", parse_mode="HTML")
+            return
 
     await state.update_data(pay_start_date=date_val)
     await message.answer(
