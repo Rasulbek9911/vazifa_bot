@@ -38,95 +38,84 @@ def _plan_summary(plan):
 
 @_superadmin_required
 def payment_list(request):
-    course_id = request.GET.get('course_id', '')
+    from .course_ctx import resolve
+    cv = resolve(request, 'course_id')
+    course_id = cv if cv.isdigit() else ''
     group_id = request.GET.get('group_id', '')
     status_filter = request.GET.get('status', '')
     search_q = request.GET.get('q', '').strip().lower()
     page_num = request.GET.get('page', 1)
 
-    courses = Course.objects.filter(is_active=True).order_by('name')
-    groups_qs = Group.objects.filter(course__is_active=True).order_by('name')
+    # ?arxiv=1 — yopilgan (is_active=False) kurslarni ham ko'rsatadi
+    show_archive = request.GET.get('arxiv') == '1'
+    courses = Course.objects.all().order_by('name') if show_archive else Course.objects.filter(is_active=True).order_by('name')
+    groups_qs = Group.objects.all() if show_archive else Group.objects.filter(course__is_active=True)
+    groups_qs = groups_qs.order_by('name')
     if course_id:
         groups_qs = groups_qs.filter(course_id=course_id)
     groups = list(groups_qs)
 
-    # Studentlar
-    students_qs = (
-        Student.objects.filter(groups__isnull=False)
-        .distinct()
-        .prefetch_related('groups__course', 'payment_plans__payments')
-        .order_by('full_name')
-    )
-    if course_id:
-        students_qs = students_qs.filter(groups__course_id=course_id)
+    # Har bir kurs talabalari BITTA guruhga ajratiladi (payment_stats): aktiv / chiqarilgan /
+    # ro'yxatdan o'tgan-to'lamagan / noaniq. Statistika va ro'yxat shu manbadan — sonlar doim mos.
+    from .payment_stats import (ACTIVE, REMOVED, REGISTERED, UNCLEAR, FREE, GRACE, REG_IN, REG_LEFT, REG_NEVER, course_buckets,
+                                summarize, removed_at)
+    target_courses = [c for c in courses if not course_id or str(c.id) == course_id]
+    group_ids_by_course = {}
+    for g in Group.objects.filter(course__in=target_courses).select_related('course'):
+        group_ids_by_course.setdefault(g.course_id, []).append(g)
+    group_students = None
     if group_id:
-        students_qs = students_qs.filter(groups__id=group_id)
+        group_students = set(Student.groups.through.objects.filter(group_id=group_id).values_list('student_id', flat=True))
 
-    # To'lov rejalari
-    plans_qs = PaymentPlan.objects.select_related('student', 'course').prefetch_related('payments')
-    if course_id:
-        plans_qs = plans_qs.filter(course_id=course_id)
-    plans_map = {}
-    for plan in plans_qs:
-        plans_map[(plan.student_id, plan.course_id)] = plan
-
-    # Kurs IDlarni aniqlash
-    if course_id:
-        target_course_ids = [int(course_id)]
-    else:
-        target_course_ids = list(courses.values_list('id', flat=True))
-
+    per_course = []   # (course, buckets, stats)
     all_rows = []
-    for student in students_qs:
-        if search_q and search_q not in student.full_name.lower():
-            continue
+    for c in target_courses:
+        buckets = course_buckets(c)
+        per_course.append((c, buckets, summarize(buckets)))
+        students = {s.id: s for s in Student.objects.filter(id__in=buckets).prefetch_related('groups')}
+        for sid, b in buckets.items():
+            st = students.get(sid)
+            if not st:
+                continue
+            if group_students is not None and sid not in group_students:
+                continue
+            if search_q and search_q not in st.full_name.lower() and search_q not in (st.telegram_id or '').lower():
+                continue
+            plan = b['plan']
+            paid = b['paid']
+            summary = {'paid': paid, 'remaining': max(0, plan.total_amount - paid) if plan else 0,
+                       'bucket': b['bucket'], 'reason': b['reason'], 'free': b['free']}
+            all_rows.append({
+                'student': st, 'course': c, 'groups_list': [g for g in st.groups.all() if g.course_id == c.id],
+                'plan': plan, 'summary': summary, 'bucket': b['bucket'], 'reason': b['reason'], 'free': b['free'],
+                'url': (f"/talabalar/{st.id}/?course={c.id}#tolov-{c.id}" if b['bucket'] == REGISTERED and c.support_enabled
+                        else f"/payments/{st.id}/?course_id={c.id}"),
+                'removed_at': removed_at(b['membership']) if b['bucket'] == REMOVED else None, 'sub': b['sub'], 'grace': b['grace'],
+            })
+    all_rows.sort(key=lambda r: (r['student'].full_name or '').lower())
 
-        student_grps = [g for g in student.groups.all() if g.course_id in target_course_ids]
-        if not student_grps:
-            continue
+    def _match(r):
+        if not status_filter:
+            return True
+        if status_filter == FREE:
+            return r['bucket'] == ACTIVE and r['free']
+        if status_filter == GRACE:
+            return bool(r['grace'])
+        if status_filter in (REG_IN, REG_LEFT, REG_NEVER):
+            return r['sub'] == status_filter
+        return r['bucket'] == status_filter
+    rows = [r for r in all_rows if _match(r)]
 
-        course_obj = student_grps[0].course if student_grps else None
-        if not course_obj:
-            continue
-
-        plan = plans_map.get((student.id, course_obj.id))
-        if plan:
-            summary = _plan_summary(plan)
-        else:
-            summary = {'paid': 0, 'remaining': 0, 'status': 'no_plan', 'payments': []}
-
-        all_rows.append({
-            'student': student,
-            'course': course_obj,
-            'groups_list': student_grps,
-            'plan': plan,
-            'summary': summary,
-        })
-
-    rows = [r for r in all_rows if not status_filter or r['summary']['status'] == status_filter]
-
-    # Umumiy statistika
-    all_plans = list(PaymentPlan.objects.prefetch_related('payments'))
-    if course_id:
-        all_plans = [p for p in all_plans if str(p.course_id) == str(course_id)]
-
-    total_expected = sum(p.total_amount for p in all_plans)
-    total_paid = sum(sum(pay.amount for pay in p.payments.all()) for p in all_plans)
-    total_remaining = max(0, total_expected - total_paid)
-    complete_count = sum(1 for p in all_plans if sum(pay.amount for pay in p.payments.all()) >= p.total_amount)
-    partial_count = sum(
-        1 for p in all_plans
-        if 0 < sum(pay.amount for pay in p.payments.all()) < p.total_amount
-    )
-    unpaid_count = sum(1 for p in all_plans if sum(pay.amount for pay in p.payments.all()) == 0)
-    no_plan_count = sum(1 for r in all_rows if r['summary']['status'] == 'no_plan')
-
-    paginator = Paginator(rows, PAGE_SIZE)
-    page = paginator.get_page(page_num)
-
-    base_params = request.GET.copy()
-    base_params.pop('status', None)
-    base_params.pop('page', None)
+    # Umumiy statistika (tanlangan kurs(lar) bo'yicha, guruh/qidiruvdan qat'i nazar)
+    stats = {k: sum(st[k] for _, _, st in per_course) for k in
+             (ACTIVE, REMOVED, REGISTERED, UNCLEAR, FREE, 'total', REG_IN, REG_LEFT, REG_NEVER, GRACE, 'received', 'received_removed', 'unclear_paid', 'expected', 'remaining')}
+    course_stats = None
+    if not course_id:
+        course_stats = []
+        for c, _, st in per_course:
+            item = dict(st)
+            item['course'] = c
+            course_stats.append(item)
 
     def qs_for_status(status_value):
         params = base_params.copy()
@@ -134,13 +123,16 @@ def payment_list(request):
             params['status'] = status_value
         return params.urlencode()
 
-    stat_links = {
-        'all': qs_for_status(None),
-        'complete': qs_for_status('complete'),
-        'partial': qs_for_status('partial'),
-        'unpaid': qs_for_status('unpaid'),
-        'no_plan': qs_for_status('no_plan'),
-    }
+    base_params = request.GET.copy()
+    base_params.pop('status', None)
+    base_params.pop('page', None)
+    stat_links = {k: qs_for_status(v) for k, v in
+                  (('all', None), ('active', ACTIVE), ('free', FREE), ('removed', REMOVED),
+                   ('registered', REGISTERED), ('unclear', UNCLEAR),
+                   ('reg_in', REG_IN), ('reg_left', REG_LEFT), ('reg_never', REG_NEVER), ('grace', GRACE))}
+
+    paginator = Paginator(rows, PAGE_SIZE)
+    page = paginator.get_page(page_num)
 
     return render(request, 'payment/list.html', {
         'rows': page.object_list,
@@ -151,16 +143,11 @@ def payment_list(request):
         'selected_course_id': course_id,
         'selected_group_id': group_id,
         'status_filter': status_filter,
-        'total_expected': total_expected,
-        'total_paid': total_paid,
-        'total_remaining': total_remaining,
-        'complete_count': complete_count,
-        'partial_count': partial_count,
-        'unpaid_count': unpaid_count,
-        'no_plan_count': no_plan_count,
+        'show_archive': show_archive,
+        'stats': stats,
         'total_students': len(rows),
-        'total_all_students': len(all_rows),
         'stat_links': stat_links,
+        'course_stats': course_stats,
     })
 
 
@@ -169,7 +156,8 @@ def payment_detail(request, student_id):
     student = get_object_or_404(Student.objects.prefetch_related('groups__course'), id=student_id)
     course_id = request.GET.get('course_id', '')
 
-    courses_of_student = [g.course for g in student.groups.all() if g.course and g.course.is_active]
+    show_archive = request.GET.get('arxiv') == '1'
+    courses_of_student = [g.course for g in student.groups.all() if g.course and (g.course.is_active or show_archive)]
     unique_courses = list({c.id: c for c in courses_of_student}.values())
 
     selected_course = None
@@ -232,10 +220,14 @@ def payment_add(request, plan_id):
     except Exception:
         return JsonResponse({'ok': False, 'error': 'Noto\'g\'ri ma\'lumot'}, status=400)
 
-    payment = Payment.objects.create(
-        plan=plan, amount=amount, paid_at=paid_at,
-        note=note, entered_by=request.user,
-    )
+    from .payment_service import attach_manual_payment, overpay_error
+    if amount <= 0:
+        return JsonResponse({'ok': False, 'error': "Summa 0 dan katta bo'lishi kerak."}, status=400)
+    err = overpay_error(plan, amount)
+    if err and not body.get('force'):
+        return JsonResponse({'ok': False, 'overpay': True, 'error': err}, status=400)
+    payment = attach_manual_payment(plan, amount, paid_at, note, request.user)
+
     summary = _plan_summary(plan)
     return JsonResponse({
         'ok': True,
@@ -243,6 +235,41 @@ def payment_add(request, plan_id):
         'paid': summary['paid'],
         'remaining': summary['remaining'],
         'status': summary['status'],
+        'access_until': plan.access_until.strftime('%d.%m.%Y') if plan.access_until else None,
+    })
+
+
+@_superadmin_required
+@require_POST
+def payment_extend_deadline(request, plan_id):
+    """Admin studentga to'lovsiz ham qo'shimcha muddat (grace period) beradi —
+    shu sanagacha guruh/kanaldan avtomatik chiqarilmaydi."""
+    plan = get_object_or_404(PaymentPlan, id=plan_id)
+    try:
+        body = json.loads(request.body)
+        extended_until = body['extended_until']
+    except Exception:
+        return JsonResponse({'ok': False, 'error': 'Noto\'g\'ri ma\'lumot'}, status=400)
+
+    plan.extended_until = extended_until
+    plan.save(update_fields=['extended_until', 'updated_at'])
+    deadline = plan.effective_deadline()
+
+    from .bot_utils import notify_student, reactivate_course_membership
+    links = reactivate_course_membership(plan)
+    if links:
+        deadline_str = deadline.strftime('%d.%m.%Y') if deadline else '—'
+        notify_student(
+            plan.student.telegram_id,
+            f"✅ {plan.course.name} kursida sizga qo'shimcha muddat berildi.\n"
+            f"📅 Muddat: <b>{deadline_str}</b> gacha\n\n"
+            f"✅ Guruh/kanalga qaytadan qo'shilishingiz mumkin:\n" + "\n".join(links),
+        )
+
+    return JsonResponse({
+        'ok': True,
+        'extended_until': plan.extended_until.strftime('%d.%m.%Y'),
+        'effective_deadline': deadline.strftime('%d.%m.%Y') if deadline else None,
     })
 
 
@@ -251,7 +278,8 @@ def payment_add(request, plan_id):
 def payment_delete(request, payment_id):
     payment = get_object_or_404(Payment, id=payment_id)
     plan = payment.plan
-    payment.delete()
+    from .payment_service import delete_payment
+    delete_payment(payment, request.user)
     summary = _plan_summary(plan)
     return JsonResponse({
         'ok': True,
@@ -259,3 +287,47 @@ def payment_delete(request, payment_id):
         'remaining': summary['remaining'],
         'status': summary['status'],
     })
+
+
+@_superadmin_required
+@require_POST
+def payment_bulk_grace(request):
+    """Joriy filtrdagi (to'lamagan) talabalarning hammasiga imtiyozli muddat. Xabarlar fon oqimida ketadi."""
+    import threading
+    from .grace import grant_grace
+    from .bot_utils import notify_student
+    from .payment_stats import REGISTERED, GRACE, REG_IN, REG_LEFT, REG_NEVER, course_buckets, ids_in
+    from django.contrib import messages
+
+    P = request.POST
+    course = Course.objects.filter(id=P.get('course_id') or 0).first()
+    status = P.get('status', '')
+    back = '/payments/?' + '&'.join(f"{k}={P.get(k, '')}" for k in ('course_id', 'group_id', 'status', 'q') if P.get(k))
+    if not course or status not in (REG_IN, REG_LEFT, REG_NEVER):
+        messages.error(request, "Avval kursni va «to'lamagan» holatlaridan birini tanlang (guruhda turibdi / chiqib ketgan / kirmagan).")
+        return redirect(back)
+    buckets = course_buckets(course)
+    ids = set(ids_in(buckets, status))
+    if P.get('group_id'):
+        ids &= set(Student.groups.through.objects.filter(group_id=P['group_id']).values_list('student_id', flat=True))
+    students = Student.objects.filter(id__in=ids)
+    q = (P.get('q') or '').strip().lower()
+    outbox, done, failed = [], 0, []
+    for st in students:
+        if q and q not in st.full_name.lower() and q not in (st.telegram_id or '').lower():
+            continue
+        if buckets[st.id]['grace']:
+            continue   # allaqachon imtiyozda
+        ok, res = grant_grace(st, course, P.get('days'), request.user, outbox=outbox)
+        if ok:
+            done += 1
+        else:
+            failed.append(res)
+            if done == 0 and len(failed) >= 3:
+                break   # umumiy xato (kun soni, narx...) — davom etmaymiz
+    threading.Thread(target=lambda: [notify_student(t, m) for t, m in outbox], daemon=True).start()
+    msg = f"{done} ta talabaga imtiyozli muddat berildi, xabarlar yuborilmoqda."
+    if failed:
+        msg += f" O'tkazib yuborilgan: {len(failed)} (sabab: {failed[0]})."
+    messages.success(request, msg) if done else messages.error(request, msg)
+    return redirect(back)

@@ -1,26 +1,20 @@
+import logging
 from aiogram.utils.exceptions import BotBlocked, ChatNotFound, Unauthorized, RetryAfter
 import asyncio
-from data.config import ADMINS
 from loader import bot
+
+log = logging.getLogger(__name__)
+
 
 async def safe_send_message(user_id: int, text: str, parse_mode: str = None):
     try:
         await bot.send_message(user_id, text, parse_mode=parse_mode)
     except BotBlocked:
-        try:
-            await bot.send_message(ADMINS[0], f"⚠️ {user_id} student botni blok qildi.")
-        except Exception:
-            pass
+        log.info("%s student botni blok qildi", user_id)
     except ChatNotFound:
-        try:
-            await bot.send_message(ADMINS[0], f"⚠️ {user_id} student uchun chat topilmadi.")
-        except Exception:
-            pass
+        log.info("%s student uchun chat topilmadi", user_id)
     except Unauthorized:
-        try:
-            await bot.send_message(ADMINS[0], f"⚠️ {user_id} student botni stop qildi.")
-        except Exception:
-            pass
+        log.info("%s student botni stop qildi", user_id)
     except RetryAfter as e:
         await asyncio.sleep(e.timeout)
         await safe_send_message(user_id, text, parse_mode=parse_mode)

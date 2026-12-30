@@ -1,0 +1,673 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ student.full_name }}</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.css" rel="stylesheet">
+<style>
+  body { background: #f0f2f5; font-family: 'Segoe UI', sans-serif; }
+  .navbar { background: #1a237e; }
+  .card-x { background: #fff; border-radius: 14px; padding: 16px; margin-bottom: 14px;
+            box-shadow: 0 1px 4px rgba(0,0,0,.06); }
+  .sec-title { font-weight: 700; font-size: .95rem; margin-bottom: 10px; }
+  .meta { font-size: .85rem; color: #666; }
+  .act-btn { flex: 1 1 0; min-width: 0; }
+  .ok { color: #2e7d32; } .bad { color: #c62828; } .unk { color: #999; }
+  .pay-row { display: flex; justify-content: space-between; font-size: .88rem; padding: 6px 0;
+             border-bottom: 1px solid #f0f0f0; }
+  .msg { max-width: 85%; padding: 8px 12px; border-radius: 12px; margin-bottom: 6px; font-size: .9rem;
+         white-space: pre-wrap; word-break: break-word; }
+  .msg.in { background: #f1f3f9; }
+  .msg.out { background: #e3f2fd; margin-left: auto; }
+  .msg .t { font-size: .7rem; color: #888; margin-top: 2px; }
+  #chatBox { max-height: 60vh; overflow-y: auto; padding: 4px; display: flex; flex-direction: column; }
+  .msg img, .msg video { max-width: 100%; border-radius: 8px; display: block; margin-bottom: 4px; }
+  .msg audio { max-width: 100%; }
+  .msg.unread { border: 1px solid #e53935; }
+  .msg.failed { background: #ffebee; }
+</style>
+{% include "_vz_head.html" %}
+</head>
+<body class="vz">
+{% include "_vz_sidebar.html" %}
+
+<nav class="navbar navbar-dark px-3 py-2 mb-3">
+  <a href="{% if role == 'teacher' %}/vazifalar/{% else %}/talabalar/{% endif %}" class="navbar-brand fw-bold text-decoration-none text-truncate" style="max-width:80%">
+    <i class="bi bi-arrow-left me-2 tg-hide"></i>{{ student.full_name }}
+  </a>
+</nav>
+{% include "_hub_tabs.html" %}
+
+<div class="container" style="max-width:760px">
+
+  <!-- Ma'lumot va aloqa -->
+  <div class="card-x">
+    <div class="d-flex justify-content-between align-items-start">
+      <div>
+        <div class="fw-bold fs-5">{{ student.full_name }}</div>
+        <div class="meta">
+          🆔 <span id="tgId">{{ student.telegram_id }}</span>
+          {% if student.viloyat %} · 📍 {{ student.viloyat }}{% if student.tuman %}, {{ student.tuman }}{% endif %}{% endif %}
+        </div>
+        <div class="meta">
+          {% for g in groups %}👥 {{ g.name }}{% if not forloop.last %} · {% endif %}{% empty %}Guruh biriktirilmagan{% endfor %}
+        </div>
+      </div>
+      {% if student.bot_blocked_at %}<span class="badge bg-dark">🚫 Botni bloklagan</span>{% endif %}
+    </div>
+
+    <div class="d-flex gap-2 mt-3">
+      {% if student.phone %}
+        <a href="tel:{{ student.phone }}" class="btn btn-success act-btn"><i class="bi bi-telephone-fill"></i> Qo'ng'iroq</a>
+      {% else %}
+        <button class="btn btn-outline-secondary act-btn" disabled><i class="bi bi-telephone"></i> Raqam yo'q</button>
+      {% endif %}
+      <a href="#" id="tgBtn" class="btn btn-primary act-btn"><i class="bi bi-telegram"></i> Telegram</a>
+      <a href="#chat" class="btn btn-warning act-btn"><i class="bi bi-chat-dots-fill"></i> Bot orqali</a>
+      {% if student.phone2 %}<a href="tel:{{ student.phone2 }}" class="btn btn-outline-success act-btn" title="Qo'shimcha raqam"><i class="bi bi-telephone-plus-fill"></i> 2-raqam</a>{% endif %}
+    </div>
+    {% if student.phone2 %}
+    <div class="meta mt-2">📞 Qo'shimcha: <b>{{ student.phone2 }}</b>
+      <button class="btn btn-link btn-sm p-0 ms-1" onclick="copyText('{{ student.phone2|escapejs }}', this)">nusxalash</button>
+    </div>
+    {% endif %}
+    {% if student.phone %}
+    <div class="meta mt-2">📞 <b>{{ student.phone }}</b>
+      <button class="btn btn-link btn-sm p-0 ms-1" onclick="copyText('{{ student.phone|escapejs }}', this)">nusxalash</button>
+    </div>
+    {% endif %}
+    {% if role != 'teacher' %}
+    <button class="btn btn-outline-primary btn-sm mt-2" onclick="document.getElementById('editBox').classList.toggle('d-none')">
+      <i class="bi bi-pencil-square"></i> Tahrirlash
+    </button>
+    <form id="editBox" class="d-none mt-2" onsubmit="saveStudent(event)">
+      <label class="meta">F.I.Sh</label>
+      <input class="form-control form-control-sm mb-2" name="full_name" value="{{ student.full_name }}" required maxlength="255">
+      <div class="row g-2 mb-2">
+        <div class="col-6"><label class="meta">Telefon</label>
+          <input class="form-control form-control-sm" name="phone" value="{{ student.phone }}" maxlength="20" inputmode="tel"></div>
+        <div class="col-6"><label class="meta">Qo'shimcha telefon</label>
+          <input class="form-control form-control-sm" name="phone2" value="{{ student.phone2 }}" maxlength="20" inputmode="tel"></div>
+        <div class="col-6"><label class="meta">Viloyat</label>
+          <input class="form-control form-control-sm" name="viloyat" value="{{ student.viloyat }}" maxlength="100"></div>
+        <div class="col-6"><label class="meta">Tuman</label>
+          <input class="form-control form-control-sm" name="tuman" value="{{ student.tuman }}" maxlength="100"></div>
+      </div>
+      <button class="btn btn-primary btn-sm" type="submit">Saqlash</button>
+      <span class="meta ms-2" id="editMsg"></span>
+    </form>
+    {% endif %}
+    <div class="meta mt-1" id="tgHint" style="display:none">
+      ⚠️ Talabaning username'i yo'q — Telegram uni ID orqali ochmasligi mumkin. Telefon yoki bot orqali yozing.
+    </div>
+  </div>
+
+  {% if role != 'teacher' %}
+  <!-- A'zolik -->
+  <div class="card-x">
+    <div class="d-flex justify-content-between align-items-center">
+      <div class="sec-title mb-0">Guruh va kanal</div>
+      <button class="btn btn-sm btn-outline-primary" onclick="checkMembership(this)"><i class="bi bi-arrow-repeat"></i> Jonli tekshirish</button>
+    </div>
+    {% for r in membership_rows %}
+      <div class="mt-2">
+        <div class="fw-semibold">{{ r.course.name }} <span class="ms-1">{{ r.state_label }}</span>
+          {% if not r.bought %}<span class="badge bg-secondary ms-1">to'lov qilinmagan</span>{% endif %}
+        </div>
+        <div class="meta">
+          Guruh: {% if r.in_group %}<span class="ok">✅ bor</span>{% else %}<span class="bad">❌ yo'q</span>{% endif %}
+          {% if r.channels|length > 1 %}
+            · Kanal: {% if r.in_channel %}<span class="ok">✅ bor</span>{% else %}<span class="bad">❌ yo'q</span>{% endif %}
+            <span class="meta">({% for ch, inside in r.channels %}{{ ch.title }} {% if inside %}✅{% else %}—{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %})</span>
+          {% elif r.has_channel %} · Kanal: {% if r.in_channel %}<span class="ok">✅ bor</span>{% else %}<span class="bad">❌ yo'q</span>{% endif %}{% endif %}
+        </div>
+        {% if r.multi_groups %}
+          <div class="bad mt-1">⚠️ Bir nechta guruhda: {% for g in r.multi_groups %}{{ g.name }}{% if not forloop.last %}, {% endif %}{% endfor %} — faqat bittasida bo'lishi kerak</div>
+        {% endif %}
+        {% if r.multi_channels %}
+          <div class="bad mt-1">⚠️ Bir nechta kanalda: {% for ch in r.multi_channels %}{{ ch.title }}{% if not forloop.last %}, {% endif %}{% endfor %} — faqat bittasida bo'lishi kerak</div>
+        {% endif %}
+        {% if r.state != 'full' %}
+          <div class="d-flex gap-2 flex-wrap mt-1">
+            {% if not r.in_group %}
+            <select class="form-select form-select-sm w-auto" id="grp{{ r.course.id }}">
+              <option value="">{% if r.group %}Guruh: {{ r.group.name }}{% else %}Guruhni tanlang{% endif %}</option>
+              {% for g in r.groups_all %}<option value="{{ g.id }}">{{ g.name }}</option>{% endfor %}
+            </select>
+            {% endif %}
+            {% if r.has_channel and not r.in_channel and r.channels|length > 1 %}
+            <select class="form-select form-select-sm w-auto" id="chn{{ r.course.id }}">
+              <option value="">Kanalni tanlang</option>
+              {% for ch, inside in r.channels %}<option value="{{ ch.id }}">{{ ch.title }}</option>{% endfor %}
+            </select>
+            {% endif %}
+            <button class="btn btn-sm btn-outline-success" onclick="sendInvite({{ r.course.id }}, this)">
+              <i class="bi bi-link-45deg"></i> Qo'shilish havolasini yuborish</button>
+          </div>
+        {% endif %}
+      </div>
+    {% empty %}
+      <div class="meta mt-2">Hali to'lov rejasi yo'q — a'zolik to'lovdan keyin kuzatiladi.</div>
+    {% endfor %}
+    <div id="liveResult" class="meta mt-2"></div>
+  </div>
+
+  <!-- To'lovlar -->
+  {% for b in payment_blocks %}
+  <div class="card-x" id="tolov-{{ b.course.id }}">
+    <div class="sec-title">💰 {{ b.course.name }} — to'lov</div>
+    {% if b.tiers %}
+    <div class="mb-2 p-2 rounded" style="background:#f6f7fb">
+      <div class="meta mb-1">Narx toifasi{% if b.tier %}: <b>{{ b.tier_label }}</b>{% else %} — <span class="bad">belgilanmagan</span>{% endif %}
+        {% if not b.tier and b.suggested %}<span class="ms-1">(taklif: {% for k, l, pr in b.tiers %}{% if k == b.suggested %}{{ l }}{% endif %}{% endfor %})</span>{% endif %}</div>
+      <div class="d-flex gap-2 flex-wrap">
+        <select class="form-select form-select-sm w-auto" id="tier{{ b.course.id }}">
+          {% for k, l, pr in b.tiers %}<option value="{{ k }}" {% if k == b.tier or not b.tier and k == b.suggested %}selected{% endif %}>{{ l }} — {% if pr == 0 %}TEKIN{% else %}{{ pr|floatformat:"0g" }}{% endif %}</option>{% endfor %}
+        </select>
+        <button class="btn btn-sm btn-primary" onclick="setTier({{ b.course.id }}, this)">Belgilash</button>
+        {% if is_super %}<button class="btn btn-sm btn-outline-secondary" onclick="newTier()" title="Yangi narx turi qo'shish">＋ Yangi tur</button>{% endif %}
+      </div>
+      {% if b.plan %}<div class="meta mt-1">Toifa o'zgarsa, reja narxi yangilanadi; avval to'langan summalar muddati o'zgarmaydi.</div>{% endif %}
+    </div>
+    {% endif %}
+    {% if b.plan %}
+      <div class="d-flex justify-content-between">
+        <div>To'langan: <b class="{% if b.remaining == 0 %}ok{% endif %}">{{ b.paid|floatformat:"0g" }}</b> / {{ b.plan.total_amount|floatformat:"0g" }}
+          {% if b.free %}<span class="badge bg-success">🎁 Tekin</span>{% else %}<span class="badge {% if b.band == 'full' %}bg-success{% elif b.band == 'over50' %}bg-primary{% else %}bg-warning text-dark{% endif %}">{{ b.band_label }} · {{ b.percent }}%</span>{% endif %}
+          {% if b.overpaid %}<span class="badge bg-danger">⚠️ ortiqcha {{ b.over_amount|floatformat:"0g" }}</span>{% endif %}
+        </div>
+        {% if b.remaining %}<div class="bad">Qoldi: {{ b.remaining|floatformat:"0g" }}</div>{% endif %}
+      </div>
+      {% for p in b.payments %}
+        <div class="pay-row">
+          <span>{{ p.paid_at|date:"d.m.Y" }} · {{ p.get_method_display }}{% if p.note %} · <span class="meta">{{ p.note }}</span>{% endif %}</span>
+          <span><b>{{ p.amount|floatformat:"0g" }}</b>{% if p.entered_by %} <span class="meta">({{ p.entered_by.username }})</span>{% endif %}
+            {% if role != 'teacher' %}
+              {% if p.method == 'manual' or p.method == 'card' %}
+              <button class="btn btn-link btn-sm p-0 ms-1" title="O'zgartirish"
+                onclick="editPayment({{ p.id }}, {{ p.amount }}, '{{ p.paid_at|date:'Y-m-d' }}', '{{ p.method }}', '{{ p.note|escapejs }}')">✏️</button>
+              {% endif %}
+              {% if p.method == 'manual' or p.method == 'card' or is_super %}
+              <button class="btn btn-link btn-sm p-0 ms-1 text-danger" title="O'chirish" onclick="deletePayment({{ p.id }})">🗑</button>
+              {% endif %}
+            {% endif %}
+          </span>
+        </div>
+      {% endfor %}
+    {% else %}
+      <div class="meta">To'lov rejasi yo'q.{% if b.needs_tier %} <b class="bad">Avval narx toifasini belgilang.</b>{% elif b.course.default_price and not b.tiers %} Birinchi to'lovda {{ b.course.default_price|floatformat:"0g" }} so'mlik reja yaratiladi.{% endif %}</div>
+    {% endif %}
+
+    {% if role != 'teacher' and b.course.payment_mode == 'bot' and not b.paid and not b.free %}
+    <div class="mt-3 p-2 rounded" style="background:#eef3ff">
+      <div class="meta mb-1">⏳ Imtiyozli muddat{% if b.plan.extended_until %}: <b>{{ b.plan.extended_until|date:"d.m.Y" }}</b> gacha{% else %} — belgilanmagan (to'lamasa ham guruhda qolaveradi){% endif %}.
+        Muddat tugagach bot avtomatik guruh/kanaldan chiqaradi va talabaga xabar beradi.</div>
+      <div class="d-flex gap-2 flex-wrap">
+        <select class="form-select form-select-sm w-auto" id="graceDays{{ b.course.id }}">
+          <option value="1">1 kun</option><option value="3" selected>3 kun</option><option value="7">7 kun</option><option value="14">14 kun</option><option value="30">30 kun</option>
+        </select>
+        <button class="btn btn-sm btn-primary" onclick="grantGrace({{ b.course.id }}, this)">Imtiyozli muddat berish</button>
+      </div>
+    </div>
+    {% endif %}
+
+    <form class="mt-3" onsubmit="addPayment(event, {{ b.course.id }})">
+      <div class="row g-2">
+        <div class="col-6"><input name="amount" class="form-control" inputmode="numeric" placeholder="Summa" required></div>
+        <div class="col-6"><input name="paid_at" type="date" class="form-control" value="{{ today }}" max="{{ today }}" required></div>
+        <div class="col-6">
+          <select name="method" class="form-select">
+            {% for v, l in pay_methods %}<option value="{{ v }}">{{ l }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="col-6"><input name="note" class="form-control" placeholder="Izoh (ixtiyoriy)"></div>
+        <div class="col-12 d-grid"><button class="btn btn-success"><i class="bi bi-plus-circle"></i> To'lov biriktirish</button></div>
+      </div>
+    </form>
+  </div>
+  {% endfor %}
+
+  <!-- Bonus kitob -->
+  <div class="card-x">
+    <div class="sec-title">📖 Bonus kitob</div>
+    {% for b in books %}
+      <div class="mb-2">
+        <div class="fw-semibold">{{ b.course.name }}: <span class="{% if b.stage == 'received' %}ok{% elif b.stage == 'not_received' %}bad{% endif %}">{{ b.get_stage_display }}</span></div>
+        <div class="meta">Ro'yxatga tushdi: {{ b.eligible_at|date:"d.m.Y" }}
+          {% if b.sent_at %} · 📦 yuborildi {{ b.sent_at|date:"d.m.Y" }}{% if b.sent_by %} ({{ b.sent_by.username }}){% endif %}{% if b.sent_note %} — {{ b.sent_note }}{% endif %}{% endif %}
+          {% if b.confirmed_at %} · ☎️ {{ b.confirmed_at|date:"d.m.Y" }}{% if b.confirmed_by %} ({{ b.confirmed_by.username }}){% endif %}{% if b.confirm_note %} — {{ b.confirm_note }}{% endif %}{% endif %}
+        </div>
+        {% if b.stage != 'eligible' %}
+        <div class="mt-1">
+          <button class="btn btn-sm btn-success" onclick="bookConfirm({{ b.id }}, true)">✅ Oldi</button>
+          <button class="btn btn-sm btn-outline-danger" onclick="bookConfirm({{ b.id }}, false)">❌ Olmadi</button>
+        </div>
+        {% endif %}
+      </div>
+    {% empty %}
+      <div class="meta">Kitob olish huquqi yo'q — kurs narxining {{ book_percent }}% va undan ko'pi to'langanda ro'yxatga tushadi.</div>
+    {% endfor %}
+  </div>
+
+  <!-- Qo'ng'iroqlar -->
+  <div class="card-x">
+    <div class="sec-title">📞 Qo'ng'iroqlar</div>
+    <form onsubmit="logCall(event)" class="mb-2">
+      <div class="row g-2">
+        <div class="col-12 col-sm-5">
+          <select name="result" class="form-select" required>
+            <option value="">Natija…</option>
+            {% for v, l in call_results %}<option value="{{ v }}">{{ l }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="col-12 col-sm-5">
+          <select name="reason" class="form-select">
+            <option value="">Nega bajarmadi? (ixtiyoriy)</option>
+            {% for v, l in call_reasons %}<option value="{{ v }}">{{ l }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="col-8 col-sm-8"><input name="note" class="form-control" placeholder="Izoh"></div>
+        <div class="col-4 col-sm-4 d-grid"><button class="btn btn-primary">Saqlash</button></div>
+      </div>
+    </form>
+    {% for c in calls %}
+      <div class="pay-row">
+        <span>{{ c.called_at|date:"d.m.Y H:i" }} · {{ c.get_result_display }}{% if c.reason %} · <b>{{ c.get_reason_display }}</b>{% endif %}{% if c.note %} · <span class="meta">{{ c.note }}</span>{% endif %}</span>
+        <span class="meta">{{ c.operator.username|default:"—" }}</span>
+      </div>
+    {% empty %}
+      <div class="meta">Hali qo'ng'iroq qilinmagan.</div>
+    {% endfor %}
+  </div>
+
+  {% endif %}{# /ustozdan yashirin bo'limlar #}
+
+  <!-- Ustoz vazifalari -->
+  <div class="card-x" id="tasks">
+    <div class="sec-title">🎓 Ustoz vazifalari</div>
+    {% if open_task %}
+      <div class="border rounded p-2 mb-2" style="border-color:#ffb300!important;background:#fffaf0">
+        <div class="d-flex justify-content-between">
+          <b>#{{ open_task.id }} · {% if open_task.status == 'new' %}🆕 Yangi{% else %}🔄 Jarayonda{% endif %}</b>
+          <span class="meta">{{ open_task.created_at|date:"d.m H:i" }}</span>
+        </div>
+        <div class="meta">Ustoz: <b>{{ open_task.assigned_to.get_full_name|default:open_task.assigned_to.username }}</b>
+          · Yo'naltirdi: {{ open_task.created_by.get_full_name|default:open_task.created_by.username }}</div>
+        <div class="mt-1" style="white-space:pre-wrap">📝 {{ open_task.note }}</div>
+        {% if open_task.assigned_to_id == request.user.id or is_super %}
+          <div class="mt-2">
+            {% if open_task.status == 'new' %}
+              <button class="btn btn-sm btn-outline-primary mb-2" onclick="taskStart({{ open_task.id }}, this)">▶️ Boshladim</button>
+            {% endif %}
+            <form onsubmit="taskClose(event, {{ open_task.id }})">
+              <textarea name="resolution" class="form-control mb-2" rows="2" required minlength="10"
+                        placeholder="Xulosa: talabaga nima tushuntirildi, natija qanday"></textarea>
+              <button class="btn btn-sm btn-success">✅ Vazifani yopish</button>
+            </form>
+          </div>
+        {% endif %}
+      </div>
+    {% elif role != 'teacher' %}
+      {% if teachers %}
+      <form onsubmit="createTask(event)" class="mb-2">
+        <select name="teacher" class="form-select mb-2" required>
+          <option value="">Ustozni tanlang…</option>
+          {% for t in teachers %}<option value="{{ t.id }}">{{ t.get_full_name|default:t.username }}</option>{% endfor %}
+        </select>
+        <textarea name="note" class="form-control mb-2" rows="2" required minlength="5"
+                  placeholder="Talaba nimani tushunmagan / savoli nima"></textarea>
+        <button class="btn btn-sm btn-warning fw-semibold">🎓 Ustozga yo'naltirish</button>
+      </form>
+      {% else %}
+        <div class="meta mb-2">Sizga hali yordamchi ustoz biriktirilmagan.</div>
+      {% endif %}
+    {% endif %}
+    {% for t in tasks %}{% if t.status == 'closed' %}
+      <div class="pay-row flex-column">
+        <div class="d-flex justify-content-between">
+          <span>#{{ t.id }} · ✅ {{ t.assigned_to.get_full_name|default:t.assigned_to.username }}</span>
+          <span class="meta">{{ t.closed_at|date:"d.m.Y H:i" }}</span>
+        </div>
+        <div class="meta">📝 {{ t.note }}</div>
+        <div class="meta">💡 {{ t.resolution }}</div>
+      </div>
+    {% endif %}{% endfor %}
+  </div>
+
+  <!-- Chat (5-bosqich: shu yerdan yozish) -->
+  <div class="card-x" id="chat">
+    <div class="d-flex justify-content-between align-items-center mb-2">
+      <div class="sec-title mb-0">💬 Bot orqali yozishma</div>
+      <button id="markReadBtn" class="btn btn-sm btn-outline-secondary" style="display:none" onclick="markRead(this)">
+        ✓ Javob shart emas</button>
+    </div>
+    <div id="chatBox"><div class="meta text-center py-3">Yuklanmoqda…</div></div>
+    <form id="chatForm" class="mt-2" onsubmit="sendMessage(event)">
+      <div id="filePreview" class="meta mb-1" style="display:none"></div>
+      <div class="d-flex gap-2 align-items-end">
+        <label class="btn btn-outline-secondary mb-0" title="Fayl biriktirish">
+          <i class="bi bi-paperclip"></i>
+          <input type="file" id="chatFile" hidden onchange="showFile()">
+        </label>
+        <textarea id="chatText" class="form-control" rows="1" placeholder="Xabar yozing…"
+                  style="resize:none;max-height:140px" oninput="autoGrow(this)"></textarea>
+        <button id="sendBtn" class="btn btn-primary"><i class="bi bi-send-fill"></i></button>
+      </div>
+    </form>
+  </div>
+
+</div>
+
+<script>
+const CSRF = "{{ csrf_token }}";
+const SID = {{ student.id }};
+
+// Sessiya tugagan bo'lsa server login sahifasiga yo'naltiradi — sahifani qayta yuklaymiz,
+// Telegram ichida /tg-panel/ avtomatik qayta login qilib shu sahifaga qaytaradi
+function sessionExpired(r) {
+  if (r.redirected && (r.url.indexOf('/tg-panel/') !== -1 || r.url.indexOf('/login/') !== -1)) {
+    location.reload();
+    return true;
+  }
+  return false;
+}
+
+function post(url, data) {
+  return fetch(url, {
+    method: 'POST', credentials: 'same-origin',
+    headers: {'Content-Type': 'application/json', 'X-CSRFToken': CSRF},
+    body: JSON.stringify(data || {})
+  }).then(r => sessionExpired(r) ? {ok: false, error: 'Sessiya yangilanmoqda…'}
+                                 : r.json().catch(() => ({ok: false, error: 'Server xatosi (' + r.status + ')'})));
+}
+
+function saveStudent(e) {
+  e.preventDefault();
+  const data = Object.fromEntries(new FormData(e.target).entries());
+  const msg = document.getElementById('editMsg');
+  msg.textContent = 'Saqlanmoqda…';
+  post('/talabalar/' + SID + '/tahrirlash/', data).then(d => {
+    if (d.ok) { location.reload(); } else { msg.textContent = '❌ ' + (d.error || 'Xato'); }
+  });
+}
+
+function copyText(t, btn) {
+  navigator.clipboard && navigator.clipboard.writeText(t).then(() => { btn.textContent = 'nusxalandi ✓'; });
+}
+
+// Telegram profil havolasi: username bo'lsa t.me/..., bo'lmasa tg://user?id (ko'pincha ishlamaydi)
+fetch('/followup/tg-link/' + SID + '/', {credentials: 'same-origin'})
+  .then(r => r.json()).then(d => {
+    const btn = document.getElementById('tgBtn');
+    btn.href = d.url;
+    if (!d.url.startsWith('https://t.me/')) document.getElementById('tgHint').style.display = 'block';
+  }).catch(() => {});
+
+function checkMembership(btn) {
+  btn.disabled = true;
+  post('/talabalar/' + SID + '/azolik/').then(d => {
+    btn.disabled = false;
+    if (!d.ok) { alert(d.error || 'Xato'); return; }
+    const f = v => v === null ? '<span class="unk">❔ aniqlab bo\'lmadi</span>' : (v ? '<span class="ok">✅ bor</span>' : '<span class="bad">❌ yo\'q</span>');
+    document.getElementById('liveResult').innerHTML = '<b>Jonli natija:</b><br>' +
+      d.rows.map(r => r.course + ': guruh ' + (r.has_group ? f(r.group) : '<span class="unk">biriktirilmagan</span>') +
+        (r.has_channel ? ' · kanal ' + f(r.channel) : '')).join('<br>') +
+      '<br><a href="">Sahifani yangilash</a>';
+  });
+}
+
+function newTier() {
+  const name = prompt("Yangi narx turi nomi (masalan: Tekin, Chegirma):");
+  if (!name) return;
+  const price = prompt("Narxi (so'm). Tekin uchun 0:", "0");
+  if (price === null) return;
+  post('/narx-turlari/qoshish/', {name, price}).then(d => {
+    if (d.ok) location.reload(); else alert('❌ ' + (d.error || 'Xato'));
+  });
+}
+
+function setTier(courseId, btn) {
+  const tier = document.getElementById('tier' + courseId).value;
+  btn.disabled = true;
+  post('/talabalar/' + SID + '/narx/', {course_id: courseId, tier}).then(d => {
+    btn.disabled = false;
+    if (d.ok) location.reload(); else alert('❌ ' + (d.error || 'Xato'));
+  });
+}
+
+function sendInvite(courseId, btn) {
+  if (!confirm('Talabaga bot orqali bir martalik qo\'shilish havolasi yuborilsinmi?')) return;
+  btn.disabled = true;
+  const g = document.getElementById('grp' + courseId), c = document.getElementById('chn' + courseId);
+  post('/talabalar/' + SID + '/havola/', {course_id: courseId, group_id: g ? g.value : '', channel_id: c ? c.value : ''}).then(d => {
+    btn.disabled = false;
+    alert(d.ok ? '✅ Havola yuborildi' : '❌ ' + (d.error || 'Xato'));
+  });
+}
+
+function grantGrace(courseId, btn) {
+  const days = document.getElementById('graceDays' + courseId).value;
+  if (!confirm(days + " kunlik imtiyozli muddat beriladi. Shundan keyin to'lamasa guruh/kanaldan avtomatik chiqariladi. Davom etasizmi?")) return;
+  btn.disabled = true;
+  post('/talabalar/' + SID + '/imtiyoz/', {course_id: courseId, days: days}).then(d => {
+    if (d.ok) { alert('✅ ' + d.until + ' gacha imtiyozli muddat berildi, talabaga xabar yuborildi.'); location.reload(); return; }
+    btn.disabled = false; alert('❌ ' + (d.error || 'Xato'));
+  });
+}
+
+function addPayment(e, courseId) {
+  e.preventDefault();
+  const f = e.target, btn = f.querySelector('button');
+  const amount = f.amount.value.replace(/\D/g, '');
+  if (!amount || !confirm(Number(amount).toLocaleString('ru') + " so'm to'lov biriktirilsinmi?")) return;
+  btn.disabled = true;
+  const payload = {course_id: courseId, amount: amount, paid_at: f.paid_at.value, method: f.method.value, note: f.note.value};
+  const send = () => post('/talabalar/' + SID + '/tolov/', payload).then(d => {
+    if (d.ok) { location.reload(); return; }
+    if (d.overpay && d.can_force && confirm('⚠️ ' + d.error + "\n\nBaribir ortiqcha to'lov sifatida qo'shilsinmi?")) {
+      payload.force = true; return send();
+    }
+    btn.disabled = false; alert('❌ ' + (d.error || 'Xato'));
+  });
+  send();
+}
+
+function editPayment(id, amount, paidAt, method, note) {
+  const a = prompt("Yangi summa (so'm):", amount);
+  if (a === null) return;
+  const d = prompt("To'lov sanasi (YYYY-MM-DD):", paidAt);
+  if (d === null) return;
+  const n = prompt("Izoh:", note);
+  if (n === null) return;
+  const payload = {amount: a.replace(/\D/g, ''), paid_at: d, method: method, note: n};
+  const send = () => post('/talabalar/' + SID + '/tolov/' + id + '/ozgartirish/', payload).then(r => {
+    if (r.ok) { location.reload(); return; }
+    if (r.overpay && r.can_force && confirm('⚠️ ' + r.error + "\n\nBaribir saqlansinmi?")) { payload.force = true; return send(); }
+    alert('❌ ' + (r.error || 'Xato'));
+  });
+  send();
+}
+
+function deletePayment(id) {
+  if (!confirm("Bu to'lov o'chirilsinmi? Kirish muddati qaytariladi va o'chirish tarixga yoziladi.")) return;
+  post('/talabalar/' + SID + '/tolov/' + id + '/ochirish/', {}).then(r => {
+    if (r.ok) location.reload(); else alert('❌ ' + (r.error || 'Xato'));
+  });
+}
+
+// ─── Chat ───
+const chatBox = document.getElementById('chatBox');
+let lastId = null;
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text) e.textContent = text;   // textContent — talaba yuborgan HTML ishga tushmaydi
+  return e;
+}
+
+function renderMessage(m) {
+  const box = el('div', 'msg ' + m.dir + (m.dir === 'in' && !m.is_read ? ' unread' : '') +
+                        (m.delivery !== 'ok' ? ' failed' : ''));
+  box.dataset.id = m.id;
+  if (m.file) {
+    if (m.type === 'photo' || (m.type === 'sticker' && !m.file_name.endsWith('.tgs'))) {
+      const img = el('img'); img.src = m.file; img.loading = 'lazy';
+      const a = el('a'); a.href = m.file; a.target = '_blank'; a.appendChild(img); box.appendChild(a);
+    } else if (m.type === 'voice' || m.type === 'audio') {
+      const au = el('audio'); au.controls = true; au.preload = 'none'; au.src = m.file; box.appendChild(au);
+    } else if (m.type === 'video' || m.type === 'video_note' || m.type === 'animation') {
+      const v = el('video'); v.controls = true; v.preload = 'none'; v.src = m.file; box.appendChild(v);
+    } else {
+      const a = el('a', null, '📎 ' + (m.file_name || m.type_label)); a.href = m.file; a.target = '_blank';
+      box.appendChild(a);
+    }
+  } else if (m.type !== 'text' && !m.text) {
+    box.appendChild(el('div', 'meta', '[' + m.type_label + ']'));
+  }
+  if (m.text) box.appendChild(el('div', null, m.text));
+  let meta = m.time;
+  if (m.dir === 'out') meta = (m.sender ? m.sender + ' · ' : '') + meta +
+    (m.delivery === 'ok' ? ' ✓' : m.delivery === 'blocked' ? ' 🚫 bloklangan' : ' ❌ ' + (m.error || 'xato'));
+  box.appendChild(el('div', 't', meta));
+  return box;
+}
+
+function loadMessages() {
+  const url = '/talabalar/' + SID + '/xabarlar/' + (lastId !== null ? '?after=' + lastId : '');
+  return fetch(url, {credentials: 'same-origin'}).then(r => sessionExpired(r) ? null : r.json()).then(d => {
+    if (!d || !d.ok) return;
+    const nearBottom = chatBox.scrollHeight - chatBox.scrollTop - chatBox.clientHeight < 80;
+    if (lastId === null) {
+      chatBox.innerHTML = '';
+      if (!d.messages.length) chatBox.appendChild(el('div', 'meta text-center py-3', "Hali yozishma yo'q."));
+    }
+    d.messages.forEach(m => {
+      if (chatBox.querySelector('[data-id="' + m.id + '"]')) return;
+      const empty = chatBox.querySelector('.py-3'); if (empty) empty.remove();
+      chatBox.appendChild(renderMessage(m));
+      lastId = Math.max(lastId || 0, m.id);
+    });
+    if (lastId === null) lastId = 0;
+    document.getElementById('markReadBtn').style.display = d.unread ? '' : 'none';
+    if (d.messages.length && (nearBottom || chatBox.dataset.first !== '1')) {
+      chatBox.scrollTop = chatBox.scrollHeight; chatBox.dataset.first = '1';
+    }
+  }).catch(() => {});
+}
+
+function autoGrow(t) {
+  t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 140) + 'px';
+  // Yozilgan matn bo'lsa, panelni tasodifan yopishdan oldin Telegram tasdiq so'rasin
+  const tg = window.tgPanel;
+  if (tg && tg.enableClosingConfirmation) {
+    t.value.trim() ? tg.enableClosingConfirmation() : tg.disableClosingConfirmation();
+  }
+}
+
+function showFile() {
+  const f = document.getElementById('chatFile').files[0], p = document.getElementById('filePreview');
+  if (!f) { p.style.display = 'none'; return; }
+  p.textContent = '📎 ' + f.name + ' (' + (f.size / 1024 / 1024).toFixed(1) + ' MB) — matn izoh sifatida ketadi';
+  p.style.display = '';
+}
+
+function sendMessage(e) {
+  e.preventDefault();
+  const text = document.getElementById('chatText'), file = document.getElementById('chatFile');
+  if (!text.value.trim() && !file.files.length) return;
+  const fd = new FormData();
+  fd.append('text', text.value);
+  if (file.files.length) fd.append('file', file.files[0]);
+  const btn = document.getElementById('sendBtn');
+  btn.disabled = true;
+  fetch('/talabalar/' + SID + '/yozish/', {
+    method: 'POST', credentials: 'same-origin', headers: {'X-CSRFToken': CSRF}, body: fd
+  }).then(r => sessionExpired(r) ? {ok: false, error: 'Sessiya yangilanmoqda — qayta yuboring'}
+                                 : r.json().catch(() => ({ok: false, error: 'Server xatosi (' + r.status + ')'}))).then(d => {
+    btn.disabled = false;
+    if (d.message) {
+      text.value = ''; autoGrow(text); file.value = ''; showFile();
+      if (d.ok) {  // javob berildi → kiruvchi xabarlar serverda o'qilgan bo'ldi
+        chatBox.querySelectorAll('.msg.unread').forEach(m => m.classList.remove('unread'));
+        document.getElementById('markReadBtn').style.display = 'none';
+      }
+      loadMessages();
+    }
+    if (!d.ok) alert('❌ ' + (d.error || 'Yuborilmadi'));
+  }).catch(() => { btn.disabled = false; alert("Tarmoq xatosi"); });
+}
+
+function markRead(btn) {
+  btn.disabled = true;
+  post('/talabalar/' + SID + '/oqildi/').then(() => {
+    btn.disabled = false; btn.style.display = 'none';
+    chatBox.querySelectorAll('.msg.unread').forEach(m => m.classList.remove('unread'));
+  });
+}
+
+// Ctrl/Cmd+Enter — yuborish
+document.getElementById('chatText').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) document.getElementById('chatForm').requestSubmit();
+});
+
+loadMessages();
+setInterval(() => { if (!document.hidden) loadMessages(); }, 4000);
+if (location.hash === '#chat' || location.hash === '#tasks')
+  setTimeout(() => document.getElementById(location.hash.slice(1)).scrollIntoView(), 300);
+
+function createTask(e) {
+  e.preventDefault();
+  const f = e.target, btn = f.querySelector('button');
+  btn.disabled = true;
+  post('/talabalar/' + SID + '/vazifa/', {teacher_id: f.teacher.value, note: f.note.value}).then(d => {
+    if (d.ok) { location.hash = 'tasks'; location.reload(); }
+    else { btn.disabled = false; alert('❌ ' + (d.error || 'Xato')); }
+  });
+}
+
+function taskStart(id, btn) {
+  btn.disabled = true;
+  post('/vazifalar/' + id + '/boshlash/').then(() => location.reload());
+}
+
+function taskClose(e, id) {
+  e.preventDefault();
+  const f = e.target, btn = f.querySelector('button');
+  if (!confirm('Vazifa yopilsinmi?')) return;
+  btn.disabled = true;
+  post('/vazifalar/' + id + '/yopish/', {resolution: f.resolution.value}).then(d => {
+    if (d.ok) {
+      if (d.warnings && d.warnings.length) alert('Yopildi. Eslatma: ' + d.warnings.join('; '));
+      location.hash = 'tasks'; location.reload();
+    } else { btn.disabled = false; alert('❌ ' + (d.error || 'Xato')); }
+  });
+}
+
+function logCall(e) {
+  e.preventDefault();
+  const f = e.target, btn = f.querySelector('button');
+  btn.disabled = true;
+  post('/talabalar/' + SID + '/qongiroq/', {result: f.result.value, reason: f.reason.value, note: f.note.value}).then(d => {
+    if (d.ok) location.reload();
+    else { btn.disabled = false; alert('❌ ' + (d.error || 'Xato')); }
+  });
+}
+
+async function bookConfirm(id, received) {
+  const note = prompt(received ? "Izoh (ixtiyoriy):" : "Nega olmadi? (izoh):", "");
+  if (note === null) return;
+  const m = document.cookie.match(/csrftoken=([^;]+)/);
+  const r = await fetch('/kitoblar/' + id + '/tasdiq/', {method: 'POST', credentials: 'same-origin',
+    headers: {'Content-Type': 'application/json', 'X-CSRFToken': m ? m[1] : ''}, body: JSON.stringify({received, note})});
+  const d = await r.json().catch(() => ({}));
+  if (!d.ok) { alert(d.error || 'Xatolik'); return; }
+  location.reload();
+}
+</script>
+{% include "tg_panel/_webapp.html" %}
+{% include "_vz_end.html" %}
+</body>
+</html>

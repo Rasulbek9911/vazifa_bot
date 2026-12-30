@@ -3,7 +3,7 @@ from collections import defaultdict
 from datetime import datetime
 
 from django.db import transaction as db_transaction
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.utils import timezone
 
 TASHKENT_TZ = pytz.timezone('Asia/Tashkent')
@@ -84,11 +84,21 @@ def _compute_reset_month_coins(wallet, start, end):
 
     txs = list(
         CoinTransaction.objects.filter(
-            wallet=wallet, topic__activated_at__gte=start, topic__activated_at__lt=end
+            wallet=wallet, topic__activated_at__gte=start, topic__activated_at__lt=end,
+            topic__rating_month_override__isnull=True,
         ).select_related('topic').order_by('created_at')
     )
+
+    # Boshqa oyda faollashtirilgan, lekin qo'lda shu oyga "ko'chirilgan"
+    # (rating_month_override) mavzular — faqat umumiy ballga qo'shiladi,
+    # streak ketma-ketligiga aralashtirilmaydi.
+    override_bonus = CoinTransaction.objects.filter(
+        wallet=wallet, topic__rating_month_override__year=start.year,
+        topic__rating_month_override__month=start.month,
+    ).aggregate(s=Sum('result_coins'))['s'] or 0
+
     if not txs:
-        return 0, 0, 0
+        return override_bonus, 0, 0
 
     all_tasks = list(
         TaskModel.objects.filter(student=wallet.student, topic__course=wallet.course)
@@ -97,7 +107,8 @@ def _compute_reset_month_coins(wallet, start, end):
     active_topics = list(
         Topic.objects.filter(course=wallet.course, is_active=True).values_list('id', 'activated_at')
     )
-    return _replay_month_txs(txs, all_tasks, active_topics)
+    period_coins, streak, longest = _replay_month_txs(txs, all_tasks, active_topics)
+    return period_coins + override_bonus, streak, longest
 
 
 def compute_month_leaderboard(course_id, year, month, student_ids=None):
@@ -128,10 +139,21 @@ def compute_month_leaderboard(course_id, year, month, student_ids=None):
     txs_by_wallet = defaultdict(list)
     for tx in (
         CoinTransaction.objects.filter(
-            wallet_id__in=wallet_ids, topic__activated_at__gte=start, topic__activated_at__lt=end
+            wallet_id__in=wallet_ids, topic__activated_at__gte=start, topic__activated_at__lt=end,
+            topic__rating_month_override__isnull=True,
         ).select_related('topic').order_by('wallet_id', 'created_at')
     ):
         txs_by_wallet[tx.wallet_id].append(tx)
+
+    # Boshqa oyda faollashtirilgan, lekin qo'lda shu oyga "ko'chirilgan"
+    # (rating_month_override) mavzular — faqat umumiy ballga qo'shiladi,
+    # streak ketma-ketligiga aralashtirilmaydi.
+    bonus_by_wallet = dict(
+        CoinTransaction.objects.filter(
+            wallet_id__in=wallet_ids, topic__rating_month_override__year=start.year,
+            topic__rating_month_override__month=start.month,
+        ).values('wallet_id').annotate(s=Sum('result_coins')).values_list('wallet_id', 's')
+    )
 
     student_ids_in_wallets = [w.student_id for w in wallets]
     tasks_by_student = defaultdict(list)
@@ -144,12 +166,13 @@ def compute_month_leaderboard(course_id, year, month, student_ids=None):
     results = []
     for w in wallets:
         txs = txs_by_wallet.get(w.id, [])
+        bonus = bonus_by_wallet.get(w.id, 0)
         if not txs:
-            results.append((w, 0, 0, 0))
+            results.append((w, bonus, 0, 0))
             continue
         all_tasks = tasks_by_student.get(w.student_id, [])
         p_coins, streak, longest = _replay_month_txs(txs, all_tasks, active_topics)
-        results.append((w, p_coins, streak, longest))
+        results.append((w, p_coins + bonus, streak, longest))
 
     results.sort(key=lambda t: (-t[1], -t[3]))
     return results
@@ -173,7 +196,10 @@ def get_month_period_data(wallet, year, month):
         return {'period_coins': period_coins, 'streak': streak, 'longest_streak': longest_streak}
 
     period_coins = CoinTransaction.objects.filter(
-        wallet=wallet, topic__activated_at__gte=start, topic__activated_at__lt=end
+        Q(topic__activated_at__gte=start, topic__activated_at__lt=end,
+          topic__rating_month_override__isnull=True)
+        | Q(topic__rating_month_override__year=year, topic__rating_month_override__month=month),
+        wallet=wallet,
     ).aggregate(s=Sum('total_coins'))['s'] or 0
     return {
         'period_coins': period_coins,
@@ -210,8 +236,10 @@ def get_monthly_rating_rows(course_id, year, month, student_ids=None):
         return []
 
     txn_qs = CoinTransaction.objects.filter(
+        Q(topic__activated_at__year=year, topic__activated_at__month=month,
+          topic__rating_month_override__isnull=True)
+        | Q(topic__rating_month_override__year=year, topic__rating_month_override__month=month),
         wallet__course_id=course_id,
-        topic__activated_at__year=year, topic__activated_at__month=month,
     )
     if student_ids is not None:
         txn_qs = txn_qs.filter(wallet__student_id__in=student_ids)
@@ -228,13 +256,84 @@ def get_monthly_rating_rows(course_id, year, month, student_ids=None):
     return rows
 
 
+def get_monthly_rating_rows_with_streak(course_id, year, month, student_ids=None):
+    """
+    Guruh bo'yicha oylik reyting PDF uchun qatorlar — MonthlyStreakSetting
+    global tumbleridan qat'i nazar, streak har doim shu oy uchun (oy boshida
+    1 dan boshlab) compute_month_leaderboard orqali hisoblanadi.
+    Returns: [{'wallet__student__full_name':, 'oylik':, 'streak':, 'longest_streak':}, ...]
+    kamayish tartibida (oylik tanga, keyin oy ichidagi eng uzun streak bo'yicha).
+    """
+    computed = compute_month_leaderboard(course_id, year, month, student_ids)
+    return [
+        {
+            'wallet__student__full_name': w.student.full_name,
+            'oylik': p_coins,
+            'streak': streak,
+            'longest_streak': longest,
+        }
+        for w, p_coins, streak, longest in computed[:600]
+    ]
+
+
+def get_month_test_summary(course_id, year, month):
+    """
+    Shu kursda berilgan (year, month) uchun tanga hisobiga kiritilgan mavzular
+    haqida hisobot uchun ma'lumot: soni + birinchi/oxirgi mavzu nomi
+    (activated_at bo'yicha tartiblangan) — oddiy holda activated_at shu oyda
+    bo'lganlar, plyus qo'lda rating_month_override orqali shu oyga
+    "ko'chirilganlar".
+    Returns: {'count': int, 'first_title': str|None, 'last_title': str|None}
+    """
+    from .models import Topic
+
+    titles = list(
+        Topic.objects.filter(
+            Q(activated_at__year=year, activated_at__month=month, rating_month_override__isnull=True)
+            | Q(rating_month_override__year=year, rating_month_override__month=month),
+            course_id=course_id,
+        ).order_by('activated_at').values_list('title', flat=True)
+    )
+    return {
+        'count': len(titles),
+        'first_title': titles[0] if titles else None,
+        'last_title': titles[-1] if titles else None,
+    }
+
+
+def get_total_test_summary(course_id):
+    """
+    Shu kursda tanga hisobiga kiritilgan (faollashtirilgan) mavzular haqida
+    hisobot uchun ma'lumot: soni + birinchi/oxirgi mavzu nomi.
+    Returns: {'count': int, 'first_title': str|None, 'last_title': str|None}
+    """
+    from .models import Topic
+
+    titles = list(
+        Topic.objects.filter(course_id=course_id, is_active=True)
+        .order_by('activated_at').values_list('title', flat=True)
+    )
+    return {
+        'count': len(titles),
+        'first_title': titles[0] if titles else None,
+        'last_title': titles[-1] if titles else None,
+    }
+
+
 def award_task_coins(student, topic, grade, deadline_passed, task_type='test'):
     """
     Student vazifa bajarganida tanga berish.
     grade: already deadline-adjusted grade value
     Returns dict {result_coins, streak_coins, new_streak, total, total_wallet} yoki None.
+
+    O'CHIRILGAN: eski coin tizimi markazlashgan ball tizimiga (matematikapro.uz
+    ball.BallTranzaksiya) ko'chirildi. Ball endi signals.py (Task/Attendance
+    post_save) orqali saytga push qilinadi. Bu funksiya endi tanga YOZMAYDI —
+    eski chaqiruvlar buzilmasligi uchun no-op (None) qaytaradi.
     """
-    from .models import CoinWallet, CoinTransaction, Topic, Task as TaskModel
+    return None
+
+    from .models import CoinWallet, CoinTransaction, Topic, Task as TaskModel  # noqa: E305
 
     course = topic.course
     if not course or grade is None:

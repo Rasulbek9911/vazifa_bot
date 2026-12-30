@@ -7,6 +7,7 @@ class RegisterState(StatesGroup):
     viloyat    = State()
     tuman      = State()
     phone      = State()
+    phone2     = State()
     role       = State()
     math_score = State()
     change_name = State()

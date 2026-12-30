@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guruh va kanallar</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.css" rel="stylesheet">
+<style>
+  body { background: #f0f2f5; font-family: 'Segoe UI', sans-serif; }
+  .navbar { background: #1a237e; }
+  .box { background: #fff; border-radius: 12px; padding: 14px; box-shadow: 0 1px 4px rgba(0,0,0,.06); margin-bottom: 12px; }
+  .num { font-size: 1.5rem; font-weight: 700; line-height: 1.1; }
+  .lbl { font-size: .78rem; color: #777; }
+  .ch { border-top: 1px solid #eee; padding: 10px 0; }
+  .ok { color: #2e7d32; } .bad { color: #c62828; }
+</style>
+{% include "_vz_head.html" %}
+</head>
+<body class="vz">
+{% include "_vz_sidebar.html" %}
+<nav class="navbar navbar-dark px-3 py-2 mb-3">
+  <span class="navbar-brand fw-bold"><i class="bi bi-broadcast me-2"></i>Guruh va kanallar</span>
+  <div class="d-flex gap-2">
+    <button class="btn btn-warning btn-sm fw-semibold" onclick="loadLive()"><i class="bi bi-arrow-repeat"></i> Yangilash</button>
+    <a href="/talabalar/" class="btn btn-outline-light btn-sm"><i class="bi bi-people"></i> Talabalar</a>
+  </div>
+</nav>
+{% include "_hub_tabs.html" %}
+<div class="container" style="max-width:960px">
+  {% for r in rows %}
+  <div class="box">
+    <div class="fw-bold mb-2">{{ r.course.name }}{% if not r.course.is_active %} <span class="badge bg-secondary">nofaol</span>{% endif %}</div>
+    <div class="row text-center g-2 mb-2">
+      <div class="col-3"><div class="num">{{ r.total }}</div><div class="lbl">Yozilganlar</div></div>
+      <div class="col-3"><div class="num ok">{{ r.in_group }}</div><div class="lbl">Guruhda</div></div>
+      <div class="col-3"><div class="num ok">{% if r.has_channel %}{{ r.in_channel }}{% else %}—{% endif %}</div><div class="lbl">Kanalda</div></div>
+      <div class="col-3"><div class="num {% if r.not_group %}bad{% endif %}">{{ r.not_group }}</div><div class="lbl">Guruhga kirmagan</div></div>
+    </div>
+    <a class="btn btn-sm btn-outline-danger" href="/talabalar/?stage=nogroup&course={{ r.course.id }}">
+      <i class="bi bi-person-exclamation"></i> Kirmaganlar ro'yxati</a>
+    {% for ch in r.chats %}
+    <div class="ch" {% if ch.chat_id %}data-chat="{{ ch.chat_id }}"{% endif %}>
+      <div class="d-flex justify-content-between flex-wrap gap-2">
+        <div><b>{% if ch.kind == 'group' %}👥{% else %}📢{% endif %} {{ ch.name }}</b>
+          {% if ch.chat_id %}<span class="lbl">· {{ ch.chat_id }}</span>{% endif %}</div>
+        <div class="live">
+          {% if ch.chat_id %}<span class="text-muted">yuklanmoqda…</span>
+          {% else %}<span class="bad">❌ ulanmagan</span>{% endif %}
+        </div>
+      </div>
+      {% if ch.db_students is not None %}<div class="lbl">Bazada guruhga biriktirilgan: {{ ch.db_students }}</div>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% empty %}
+  <div class="text-center text-muted py-5">Operator tizimi yoqilgan kurs yo'q.</div>
+  {% endfor %}
+</div>
+<script>
+async function loadLive() {
+  document.querySelectorAll('.ch[data-chat] .live').forEach(e => e.innerHTML = '<span class="text-muted">yuklanmoqda…</span>');
+  let d;
+  try { d = await (await fetch('/guruhlar/jonli/', {credentials: 'same-origin'})).json(); } catch (e) { return; }
+  document.querySelectorAll('.ch[data-chat]').forEach(el => {
+    const r = (d.chats || {})[el.dataset.chat], box = el.querySelector('.live');
+    if (!r || !r.ok) { box.innerHTML = '<span class="bad">⚠️ ' + ((r && r.error) || 'xatolik') + '</span>'; return; }
+    const adm = r.bot_admin === null ? '<span class="text-muted">🤖 holat aniqlanmadi (qayta yangilang)</span>' : (r.bot_admin ? '<span class="ok">🤖 bot admin</span>' : '<span class="bad">🤖 bot admin EMAS (' + r.bot_status + ')</span>');
+    box.innerHTML = '<b>' + (r.count ?? '?') + '</b> a\'zo · ' + adm;
+  });
+}
+loadLive();
+</script>
+{% include "tg_panel/_webapp.html" %}
+{% include "_vz_end.html" %}
+</body>
+</html>

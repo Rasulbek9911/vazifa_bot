@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ name }} — ishlar</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.css" rel="stylesheet">
+<style>
+  body { background: #f0f2f5; font-family: 'Segoe UI', sans-serif; }
+  .navbar { background: #1a237e; }
+  .card-x { background: #fff; border-radius: 14px; padding: 14px; margin-bottom: 14px; box-shadow: 0 1px 4px rgba(0,0,0,.06); }
+  .log { display: flex; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px solid #f0f0f0; font-size: .88rem; }
+  .log.flagged { background: #fff8e1; }
+  .log.rejected { opacity: .5; text-decoration: line-through; }
+  .meta { font-size: .78rem; color: #777; }
+</style>
+{% include "_vz_head.html" %}
+</head>
+<body class="vz">
+{% include "_vz_sidebar.html" %}
+
+<nav class="navbar navbar-dark px-3 py-2 mb-3">
+  <a href="/statistika/xodimlar/?{{ period_qs }}" class="navbar-brand fw-bold text-decoration-none text-truncate">
+    <i class="bi bi-arrow-left me-2 tg-hide"></i>{{ name }}</a>
+</nav>
+{% include "_hub_tabs.html" %}
+
+<div class="container" style="max-width:800px">
+  <div class="card-x">
+    <div class="d-flex justify-content-between flex-wrap gap-2">
+      <div>
+        <div class="fw-bold">{{ name }} <span class="badge bg-secondary">{{ role }}</span></div>
+        <div class="meta">{{ start|date:"d.m.Y" }} — {{ end|date:"d.m.Y" }}</div>
+      </div>
+      <div class="text-end">
+        <div class="fw-bold text-success fs-5">{{ summary.total|default:0|floatformat:"0g" }} so'm</div>
+        <div class="meta">{{ summary.cnt }} ta haqli ish{% if summary.flagged %} · <span class="text-warning">⚠️ {{ summary.flagged }} shubhali</span>{% endif %}</div>
+      </div>
+    </div>
+    <div class="mt-2">
+      <a href="?{{ period_qs }}" class="btn btn-sm {% if not only %}btn-primary{% else %}btn-outline-primary{% endif %}">Hammasi</a>
+      <a href="?{{ period_qs }}&only=flagged" class="btn btn-sm {% if only == 'flagged' %}btn-warning{% else %}btn-outline-warning{% endif %}">⚠️ Shubhalilar</a>
+    </div>
+  </div>
+
+  <div class="card-x">
+    <div class="meta mb-2">Shubhali ishni tekshirib, kerak bo'lsa <b>Rad etish</b> — u oylik hisobiga kirmaydi (qaytarish mumkin).</div>
+    {% for log in logs %}
+      <div class="log {% if log.flagged %}flagged{% endif %} {% if log.rejected %}rejected{% endif %}" id="log{{ log.id }}">
+        <div>
+          <div>{{ log.get_action_display }}
+            {% if log.student %} · <a href="/talabalar/{{ log.student_id }}/" class="text-decoration-none">{{ log.student.full_name }}</a>{% endif %}</div>
+          <div class="meta">{{ log.created_at|date:"d.m.Y H:i" }}
+            {% if log.call %} · 📞 {{ log.call.get_result_display }}{% endif %}
+            {% if log.task %} · 🎓 #{{ log.task_id }}{% endif %}
+            {% if log.payment %} · 💳 {{ log.payment.amount|floatformat:"0g" }}{% endif %}
+            {% if log.flagged %} · <span class="text-warning">⚠️ {{ log.flag_reason }}</span>{% endif %}</div>
+        </div>
+        <div class="text-end text-nowrap">
+          <div class="fw-semibold">{{ log.amount|floatformat:"0g" }}</div>
+          <button class="btn btn-link btn-sm p-0" onclick="toggleReject({{ log.id }}, this)">
+            {% if log.rejected %}Qaytarish{% else %}Rad etish{% endif %}</button>
+        </div>
+      </div>
+    {% empty %}
+      <div class="text-muted text-center py-4">Bu davrda ish yo'q.</div>
+    {% endfor %}
+    {% if logs|length == 500 %}<div class="meta mt-2">Faqat oxirgi 500 ta ko'rsatildi — to'liq ro'yxat uchun Excel eksportidan foydalaning.</div>{% endif %}
+  </div>
+</div>
+
+<script>
+function toggleReject(id, btn) {
+  btn.disabled = true;
+  fetch('/statistika/ish/' + id + '/rad/', {
+    method: 'POST', credentials: 'same-origin', headers: {'X-CSRFToken': '{{ csrf_token }}'}
+  }).then(r => r.json()).then(d => {
+    btn.disabled = false;
+    if (!d.ok) return;
+    document.getElementById('log' + id).classList.toggle('rejected', d.rejected);
+    btn.textContent = d.rejected ? 'Qaytarish' : 'Rad etish';
+  });
+}
+</script>
+{% include "tg_panel/_webapp.html" %}
+{% include "_vz_end.html" %}
+</body>
+</html>

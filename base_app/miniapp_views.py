@@ -14,3 +14,16 @@ def coins_miniapp(request):
         "current_year": now.year,
         "current_month": now.month,
     })
+
+
+def vazifa_webapp(request):
+    """Vazifa WebApp SPA — React build qilingan index.html ni qaytaradi."""
+    from django.http import HttpResponse
+    import os
+    index_path = '/var/www/vazifa_bot/staticfiles/vazifa-webapp/index.html'
+    try:
+        with open(index_path, 'r', encoding='utf-8') as f:
+            html = f.read()
+        return HttpResponse(html)
+    except FileNotFoundError:
+        return HttpResponse('WebApp build qilinmagan', status=503)

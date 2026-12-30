@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>AI Matematika yordamchi</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/4.3.0/marked.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.0.6/purify.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js"></script>
+<style>
+  :root {
+    --bg: var(--tg-theme-bg-color, #0f1116);
+    --card: var(--tg-theme-secondary-bg-color, #1b1f27);
+    --text: var(--tg-theme-text-color, #fff);
+    --hint: var(--tg-theme-hint-color, #8b93a1);
+    --btn: var(--tg-theme-button-color, #4c8dff);
+    --btn-text: var(--tg-theme-button-text-color, #fff);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  #app { position: fixed; top: 0; left: 0; right: 0; height: var(--app-h, 100dvh); display: flex; flex-direction: column; }
+  header, #composer, #preview { flex-shrink: 0; }
+  header { padding: 10px 14px; display: flex; justify-content: space-between; align-items: center;
+    background: var(--card); font-size: 15px; font-weight: 600; }
+  #quota { font-size: 13px; font-weight: 500; color: var(--hint); }
+  #chat { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .msg { flex-shrink: 0; max-width: 96%; padding: 9px 12px; border-radius: 14px; font-size: 15px; line-height: 1.45;
+    word-wrap: break-word; overflow-x: auto; }
+  .msg.user { align-self: flex-end; background: var(--btn); color: var(--btn-text); white-space: pre-wrap; }
+  .msg.assistant { align-self: flex-start; background: var(--card); }
+  .msg.assistant p { margin: 0 0 8px; } .msg.assistant p:last-child { margin: 0; }
+  .msg.assistant pre { overflow-x: auto; }
+  .msg.sys { align-self: center; color: var(--hint); font-size: 13px; text-align: center; }
+  .diagram { background: #fff; border-radius: 10px; padding: 4px; margin: 6px 0; }
+  .diagram svg { width: 100%; height: auto; display: block; }
+  .msg img { max-width: 100%; border-radius: 8px; display: block; margin-bottom: 6px; }
+  #composer { padding: 8px; background: var(--card); display: flex; gap: 8px; align-items: flex-end; }
+  #composer textarea { flex: 1; resize: none; max-height: 120px; border: 0; border-radius: 12px;
+    padding: 10px 12px; font-size: 16px; background: var(--bg); color: var(--text); font-family: inherit; }
+  .ibtn { border: 0; border-radius: 12px; width: 42px; height: 42px; font-size: 20px; cursor: pointer;
+    background: var(--bg); color: var(--text); }
+  #send { background: var(--btn); color: var(--btn-text); }
+  .ibtn:disabled, textarea:disabled { opacity: .5; }
+  #preview { display: none; padding: 6px 10px; background: var(--card); font-size: 13px; color: var(--hint); }
+  #preview img { height: 48px; border-radius: 6px; vertical-align: middle; margin-right: 8px; }
+  #preview button { border: 0; background: none; color: var(--hint); font-size: 18px; }
+  .dots::after { content: "..."; animation: d 1s steps(4) infinite; }
+  @keyframes d { 0% { content: ""; } 33% { content: "."; } 66% { content: ".."; } 100% { content: "..."; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <header><span>🤖 AI Matematika yordamchi</span><span id="quota"></span></header>
+  <div id="chat"></div>
+  <div id="preview"><img id="pimg"><span>Rasm tayyor</span> <button id="premove">✕</button></div>
+  <div id="composer">
+    <button class="ibtn" id="attach" title="Rasm">📷</button>
+    <input type="file" id="file" accept="image/*" hidden>
+    <textarea id="input" rows="1" maxlength="1000" placeholder="Matematik savolingizni yozing..."></textarea>
+    <button class="ibtn" id="send">➤</button>
+  </div>
+</div>
+<script>
+const tg = window.Telegram && Telegram.WebApp;
+function fitHeight() {
+  const h = (tg && (tg.viewportHeight || tg.viewportStableHeight)) || window.innerHeight;
+  document.documentElement.style.setProperty('--app-h', h + 'px');
+  chat.scrollTop = chat.scrollHeight;
+}
+if (tg) { tg.ready(); tg.expand(); tg.onEvent && tg.onEvent('viewportChanged', fitHeight); }
+window.addEventListener('resize', fitHeight);
+const qs = new URLSearchParams(location.search);
+const headers = { 'Content-Type': 'application/json' };
+if (tg && tg.initData) headers['X-Telegram-InitData'] = tg.initData;
+if (qs.get('t')) headers['X-Vazifa-Token'] = qs.get('t');
+
+const chat = document.getElementById('chat'), input = document.getElementById('input');
+const sendBtn = document.getElementById('send'), quota = document.getElementById('quota');
+fitHeight();
+let image = null, mediaType = 'image/jpeg', busy = false;
+
+function cleanSvg(src) {
+  return DOMPurify.sanitize(src, { USE_PROFILES: { svg: true, svgFilters: false },
+    FORBID_TAGS: ['script', 'foreignObject', 'image', 'a'], FORBID_ATTR: ['onload', 'onclick', 'href', 'xlink:href'] });
+}
+function renderMarkdown(text) {
+  const maths = [], svgs = [];
+  let hold = text
+    .replace(/```svg\s*([\s\S]*?)```/gi, (m, g) => { svgs.push(g); return `\n\n@@S${svgs.length - 1}@@\n\n`; })
+    .replace(/<svg[\s\S]*?<\/svg>/gi, (m) => { svgs.push(m); return `\n\n@@S${svgs.length - 1}@@\n\n`; });
+  hold = hold
+    .replace(/\$\$([\s\S]+?)\$\$/g, (m) => { maths.push(m); return `@@M${maths.length - 1}@@`; })
+    .replace(/\$([^\n$]+?)\$/g, (m) => { maths.push(m); return `@@M${maths.length - 1}@@`; });
+  let html = DOMPurify.sanitize(marked.parse(hold, { breaks: true }));
+  html = html.replace(/@@M(\d+)@@/g, (_, i) =>
+    maths[+i].replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'));
+  return html.replace(/(?:<p>)?@@S(\d+)@@(?:<\/p>)?/g, (_, i) =>
+    `<div class="diagram">${cleanSvg(svgs[+i])}</div>`);
+}
+function addMsg(role, text, hasImg, imgSrc) {
+  const d = document.createElement('div');
+  d.className = 'msg ' + role;
+  if (role === 'assistant') {
+    d.innerHTML = renderMarkdown(text);
+    try { renderMathInElement(d, { delimiters: [
+      { left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false }],
+      throwOnError: false }); } catch (e) {}
+  } else {
+    if (imgSrc) { const i = document.createElement('img'); i.src = imgSrc; d.appendChild(i); }
+    else if (hasImg) d.append('🖼 (rasm) ');
+    d.append(document.createTextNode(text || ''));
+  }
+  chat.appendChild(d); chat.scrollTop = chat.scrollHeight;
+  return d;
+}
+function setQuota(r, limit) {
+  quota.textContent = r === null ? 'Limitsiz (admin)' : `Bugun: ${r}/${limit} qoldi`;
+  if (r === 0) { input.disabled = sendBtn.disabled = document.getElementById('attach').disabled = true;
+    input.placeholder = 'Bugungi limit tugadi — ertaga qaytib keling'; }
+}
+async function api(path, opts) {
+  const r = await fetch(path, Object.assign({ headers }, opts));
+  let j = {}; try { j = await r.json(); } catch (e) {}
+  return { ok: r.ok, status: r.status, j };
+}
+async function init() {
+  const { ok, j } = await api('/api/ai/state/');
+  if (!ok) { addMsg('sys', j.error || 'Xatolik. Botni qayta oching.'); input.disabled = sendBtn.disabled = true; return; }
+  window._limit = j.limit; setQuota(j.remaining, j.limit);
+  if (!j.messages.length)
+    addMsg('sys', `Salom! Men matematika bo'yicha yordamchiman. Kuniga ${j.limit} tagacha savol berishingiz mumkin. Masalani yozing yoki rasmini yuboring 📷`);
+  j.messages.forEach(m => addMsg(m.role, m.text, m.has_image));
+}
+async function send() {
+  const text = input.value.trim();
+  if (busy || (!text && !image)) return;
+  busy = true; sendBtn.disabled = true;
+  addMsg('user', text, false, image ? document.getElementById('pimg').src : null);
+  const body = { text, image, media_type: mediaType };
+  input.value = ''; input.style.height = 'auto'; clearImage();
+  const wait = addMsg('assistant', '', false); wait.innerHTML = '<span class="dots">Yechilmoqda</span>';
+  let { j, status } = await api('/api/ai/ask/', { method: 'POST', body: JSON.stringify(body) });
+  if (status === 202 && j.job_id) {
+    const t0 = Date.now();
+    while (Date.now() - t0 < 15 * 60 * 1000) {
+      await new Promise(r => setTimeout(r, 2500));
+      const p = await api('/api/ai/job/' + j.job_id + '/');
+      if (p.status === 404 || p.status === 403) { j = p.j; status = p.status; break; }
+      if (p.j.status === 'pending' || p.j.status === 'processing') {
+        wait.innerHTML = '<span class="dots">' + (p.j.status === 'pending' && p.j.position > 1
+          ? 'Navbatda: ' + p.j.position + '-o\'rin' : 'Yechilmoqda') + '</span>';
+        continue;
+      }
+      j = p.j; status = p.status; break;
+    }
+    if (j.job_id) j = { error: "Javob kechikdi, birozdan keyin sahifani qayta oching." };
+  }
+  wait.remove();
+  if (j.text) addMsg('assistant', j.text); else addMsg('sys', j.error || 'Xatolik');
+  if (j.remaining !== undefined) setQuota(j.remaining, window._limit);
+  if (status === 429 && j.remaining === undefined) {/* soatlik cheklov */}
+  busy = false; if (!input.disabled) sendBtn.disabled = false;
+}
+function clearImage() { image = null; document.getElementById('preview').style.display = 'none'; }
+document.getElementById('attach').onclick = () => document.getElementById('file').click();
+document.getElementById('premove').onclick = clearImage;
+document.getElementById('file').onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  const img = new Image(); img.src = URL.createObjectURL(f);
+  await img.decode().catch(() => {});
+  const max = 1280, k = Math.min(1, max / Math.max(img.width, img.height));
+  const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  let q = 0.8, url;
+  do { url = c.toDataURL('image/jpeg', q); q -= 0.1; } while (url.length > 1100000 && q > 0.2);
+  if (url.length > 1150000) { addMsg('sys', 'Rasm juda katta, kichikroq rasm yuboring'); return; }
+  image = url.split(',')[1]; mediaType = 'image/jpeg';
+  document.getElementById('pimg').src = url; document.getElementById('preview').style.display = 'block';
+};
+input.addEventListener('input', () => { input.style.height = 'auto'; input.style.height = input.scrollHeight + 'px'; });
+sendBtn.onclick = send;
+init();
+</script>
+</body>
+</html>

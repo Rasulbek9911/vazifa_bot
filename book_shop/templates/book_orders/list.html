@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kitob buyurtmalari</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.css" rel="stylesheet">
+<style>
+  body { background: #f4f6f9; font-family: 'Segoe UI', sans-serif; }
+  .navbar { background: #1a237e; }
+  .card { border: none; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.06); }
+  .nav-tabs .nav-link { color: #555; font-weight: 500; border-radius: 8px 8px 0 0; }
+  .nav-tabs .nav-link.active { color: #1a237e; font-weight: 700; border-bottom-color: #fff; }
+  table thead th { background: #f8f9fa; font-weight: 600; font-size: .85rem; color: #555; }
+  table tbody tr:hover { background: #f8f9fa; cursor: pointer; }
+  .badge-step { background: #e9ecef; color: #495057; border-radius: 20px; padding: 3px 10px; font-size: .78rem; font-weight: 600; }
+  .money { font-weight: 600; font-family: monospace; }
+  .badge-status { border-radius: 20px; padding: 3px 10px; font-size: .78rem; font-weight: 600; }
+  .badge-status.st-paid { background: #e3f2fd; color: #1565c0; }
+  .badge-status.st-operator_verified { background: #e8f5e9; color: #2e7d32; }
+  .badge-status.st-delivered { background: #e0f7fa; color: #00695c; }
+  .badge-status.st-operator_failed { background: #ffebee; color: #c62828; }
+  .badge-status.st-cancelled { background: #eceff1; color: #546e7a; }
+  .badge-status.st-confirmed, .badge-status.st-payment_pending { background: #fff3e0; color: #e65100; }
+  .badge-status.st-draft { background: #ede7f6; color: #4527a0; }
+</style>
+{% include "_vz_head.html" %}
+</head>
+<body class="vz">
+{% include "_vz_sidebar.html" %}
+
+<nav class="navbar navbar-dark px-3 py-2 mb-4">
+  <span class="navbar-brand fw-bold">Kitob buyurtmalari<small class="d-block fw-normal text-muted" style="font-size:.8rem">Bot orqali kelgan buyurtmalar · jami to'lov qilganlar: {{ total_paid_count }}</small></span>
+  <div class="d-flex gap-2 align-items-center">
+    {% if request.user.is_superuser %}
+    <a href="{% url 'book_orders:book-order-operator-stats' %}" class="btn btn-sm"><i class="bi bi-bar-chart"></i> Operator statistikasi</a>
+    {% endif %}
+  </div>
+</nav>
+{% include "_hub_tabs.html" %}
+
+<div class="container-fluid px-4">
+
+  <div class="card mb-0" style="border-radius: 12px 12px 0 0;">
+    <div class="card-body py-3">
+      <form method="get" class="row g-2 align-items-end">
+        <input type="hidden" name="tab" value="{{ tab }}">
+        <div class="col-auto">
+          <label class="form-label small fw-semibold mb-1">Kitob</label>
+          <select name="book_id" class="form-select form-select-sm" onchange="this.form.submit()">
+            <option value="">— Barcha kitoblar —</option>
+            <option value="none" {% if selected_book_id == "none" %}selected{% endif %}>Kitob tanlanmagan</option>
+            {% for b in books %}
+              <option value="{{ b.id }}" {% if selected_book_id == b.id|stringformat:"s" %}selected{% endif %}>{{ b.title }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-auto flex-grow-1">
+          <label class="form-label small fw-semibold mb-1">Qidiruv (ism yoki telefon)</label>
+          <input type="text" name="q" value="{{ search_q }}" class="form-control form-control-sm" placeholder="Ism yoki telefon...">
+        </div>
+        <div class="col-auto">
+          <button type="submit" class="btn btn-primary btn-sm">Qidirish</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <ul class="nav nav-tabs px-3" style="background:#fff; border-left:1px solid #dee2e6; border-right:1px solid #dee2e6;">
+    {% for t in tab_list %}
+    <li class="nav-item">
+      <a class="nav-link {% if t.active %}active{% endif %}"
+         href="?tab={{ t.key }}{% if selected_book_id %}&book_id={{ selected_book_id }}{% endif %}{% if search_q %}&q={{ search_q }}{% endif %}">
+        {{ t.label }} <span class="badge bg-secondary">{{ t.count }}</span>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+
+  {% if show_checkboxes %}
+  <div class="card mb-0 border-top-0" style="border-radius:0;">
+    <div class="card-body py-2">
+      <div class="small text-muted mb-2">Tanlangan buyurtmalarni: qo'ng'iroq qilib tasdiqlagach shu yerdan <strong>PDF</strong> qilib chiqarib oling, keyin pochtaga topshirgach <strong>Yetkazildi</strong> deb belgilang.</div>
+      <div class="d-flex align-items-center gap-2 flex-wrap">
+        <button type="submit" form="ordersForm" formaction="{% url 'book_orders:book-order-bulk-pdf' %}" formtarget="_blank" onclick="prepareBulkSubmit();" class="btn btn-primary btn-sm">📄 Tanlanganlarni PDF qilish</button>
+        <button type="button" class="btn btn-success btn-sm" onclick="markDelivered()">📦 Tanlanganlarni "Yetkazildi" deb belgilash</button>
+        <span class="text-muted small">|</span>
+        <button type="button" class="btn btn-outline-secondary btn-sm" onclick="selectAllPages()">🗂️ Hammasini tanlash (barcha sahifalar — {{ paginator.count }} ta)</button>
+        <span id="selectAllBanner" style="display:none" class="badge bg-primary">✅ Filtrga mos barcha {{ paginator.count }} ta buyurtma tanlandi — <a href="#" class="text-white text-decoration-underline" onclick="clearSelectAllPages(); return false;">bekor qilish</a></span>
+        <span id="selectedCountBadge" style="display:none" class="badge bg-info text-dark">🧾 <span id="selectedCountNum">0</span> ta tanlangan (barcha sahifalar bo'ylab) — <a href="#" class="text-dark text-decoration-underline" onclick="clearPersistedSelection(); return false;">tozalash</a></span>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
+  <div class="card" style="border-radius: 0 0 12px 12px;">
+    <form method="post" id="ordersForm">
+    {% csrf_token %}
+    <input type="hidden" name="select_all" id="selectAllField" value="0">
+    <input type="hidden" name="book_id" value="{{ selected_book_id }}">
+    <input type="hidden" name="q" value="{{ search_q }}">
+    <div class="table-responsive">
+      <table class="table mb-0">
+        <thead>
+          <tr>
+            {% if show_checkboxes %}<th style="width:32px"><input type="checkbox" id="checkAll" onclick="toggleAll(this)"></th>{% endif %}
+            <th>F.I.Sh</th>
+            <th>Telefon</th>
+            <th>Viloyat / Tuman</th>
+            <th>Kitob</th>
+            <th>Miqdor</th>
+            <th>To'lov usuli</th>
+            {% if show_status_columns %}<th>Pochta</th>{% endif %}
+            <th>Bosqich</th>
+            {% if show_status_columns %}<th>Holat</th>{% endif %}
+            {% if show_status_columns %}<th>Izoh</th>{% endif %}
+            {% if show_converted_column %}<th>Ko'ndirgan operator</th>{% endif %}
+            {% if show_call_lock_column %}<th>Qo'ng'iroq</th>{% endif %}
+            <th>Oxirgi bosqich vaqti</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for order in page.object_list %}
+          <tr {% if not show_checkboxes %}onclick="window.location='{{ order.id }}/'"{% endif %}>
+            {% if show_checkboxes %}
+            <td onclick="event.stopPropagation()"><input type="checkbox" name="order_ids" value="{{ order.id }}" class="order-check"></td>
+            {% endif %}
+            <td {% if show_checkboxes %}onclick="window.location='{{ order.id }}/'" style="cursor:pointer"{% endif %}>{{ order.full_name|default:"—" }}</td>
+            <td>{{ order.phone|default:"—" }}{% if order.phone2 %}<br><small class="text-muted">{{ order.phone2 }}</small>{% endif %}</td>
+            <td>{{ order.region.name|default:"—" }}{% if order.district %} / {{ order.district.name }}{% endif %}</td>
+            <td>{{ order.book.title|default:"—" }}</td>
+            <td>{{ order.quantity }} dona</td>
+            <td>
+              {% if order.payment_method == 'Payme' %}<span class="badge" style="background:#e3f2fd;color:#1565c0">Payme</span>
+              {% elif order.payment_method == 'Click' %}<span class="badge" style="background:#fff3e0;color:#e65100">Click</span>
+              {% else %}—{% endif %}
+            </td>
+            {% if show_status_columns %}
+            <td>{% if order.shipping_method %}{{ order.get_shipping_method_display }}{% else %}—{% endif %}</td>
+            {% endif %}
+            <td><span class="badge-step">{{ order.get_step_display }}</span></td>
+            {% if show_status_columns %}
+            <td><span class="badge-status st-{{ order.status }}">{{ order.get_status_display }}</span></td>
+            {% endif %}
+            {% if show_status_columns %}
+            <td class="text-muted small">{{ order.verify_note|default:"—"|truncatechars:60 }}</td>
+            {% endif %}
+            {% if show_converted_column %}
+            <td>{% if order.converted_by %}<span class="badge" style="background:#e8f5e9;color:#2e7d32">{{ order.converted_by.get_full_name|default:order.converted_by.username }}</span>{% else %}—{% endif %}</td>
+            {% endif %}
+            {% if show_call_lock_column %}
+            <td>{% if order.call_locked_by %}<span class="badge" style="background:#fce4ec;color:#ad1457">🔒 {{ order.call_locked_by.get_full_name|default:order.call_locked_by.username }}</span>{% else %}—{% endif %}</td>
+            {% endif %}
+            <td>{{ order.updated_at|date:"d.m.Y H:i" }}</td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="12" class="text-center text-muted py-4">Buyurtmalar topilmadi</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    </form>
+    <div class="card-body d-flex flex-wrap gap-2 justify-content-between align-items-center py-2">
+      <small class="text-muted">{{ paginator.count }} ta buyurtma</small>
+      {% if paginator.num_pages > 1 %}
+      <ul class="pagination pagination-sm mb-0 flex-wrap justify-content-end">
+        {% if page.has_previous %}
+          <li class="page-item"><a class="page-link" href="?page={{ page.previous_page_number }}&tab={{ tab }}{% if selected_book_id %}&book_id={{ selected_book_id }}{% endif %}{% if search_q %}&q={{ search_q }}{% endif %}">‹</a></li>
+        {% endif %}
+        {% for num in page_numbers %}
+          {% if num == paginator.ELLIPSIS %}
+          <li class="page-item disabled"><span class="page-link">…</span></li>
+          {% else %}
+          <li class="page-item {% if num == page.number %}active{% endif %}"><a class="page-link" href="?page={{ num }}&tab={{ tab }}{% if selected_book_id %}&book_id={{ selected_book_id }}{% endif %}{% if search_q %}&q={{ search_q }}{% endif %}">{{ num }}</a></li>
+          {% endif %}
+        {% endfor %}
+        {% if page.has_next %}
+          <li class="page-item"><a class="page-link" href="?page={{ page.next_page_number }}&tab={{ tab }}{% if selected_book_id %}&book_id={{ selected_book_id }}{% endif %}{% if search_q %}&q={{ search_q }}{% endif %}">›</a></li>
+        {% endif %}
+      </ul>
+      {% endif %}
+    </div>
+  </div>
+
+</div>
+
+<script>
+let selectAllMatching = false;
+
+// Tanlangan buyurtma id'lari sahifalar aro localStorage orqali saqlanadi
+// (tab bo'yicha alohida), shu bilan boshqa sahifaga o'tganda tanlov o'chib ketmaydi.
+const SELECTION_KEY = 'bookOrderSelection_{{ tab }}';
+
+function getPersistedSelection() {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(SELECTION_KEY) || '[]'));
+  } catch (e) {
+    return new Set();
+  }
+}
+
+function savePersistedSelection(set) {
+  localStorage.setItem(SELECTION_KEY, JSON.stringify(Array.from(set)));
+}
+
+function clearPersistedSelection() {
+  localStorage.removeItem(SELECTION_KEY);
+  document.querySelectorAll('.order-check').forEach(el => { el.checked = false; });
+  updateSelectedCountBadge();
+}
+
+function updateSelectedCountBadge() {
+  const badge = document.getElementById('selectedCountBadge');
+  const num = document.getElementById('selectedCountNum');
+  if (!badge) return;
+  const count = getPersistedSelection().size;
+  if (count > 0 && !selectAllMatching) {
+    num.textContent = count;
+    badge.style.display = '';
+  } else {
+    badge.style.display = 'none';
+  }
+}
+
+function restorePersistedSelection() {
+  const selected = getPersistedSelection();
+  const checkboxes = document.querySelectorAll('.order-check');
+  checkboxes.forEach(el => {
+    if (selected.has(el.value)) el.checked = true;
+    if (el.dataset.listenerBound) return;
+    el.dataset.listenerBound = '1';
+    el.addEventListener('change', function() {
+      const sel = getPersistedSelection();
+      if (this.checked) sel.add(this.value); else sel.delete(this.value);
+      savePersistedSelection(sel);
+      updateSelectedCountBadge();
+    });
+  });
+  const checkAll = document.getElementById('checkAll');
+  if (checkAll && checkboxes.length > 0) {
+    checkAll.checked = Array.from(checkboxes).every(el => el.checked);
+  }
+  updateSelectedCountBadge();
+}
+
+document.addEventListener('DOMContentLoaded', restorePersistedSelection);
+
+function toggleAll(checkbox) {
+  // clearSelectAllPages() below also resets this same checkbox's checked
+  // state as a side effect, so the desired value must be captured first.
+  const shouldCheck = checkbox.checked;
+  clearSelectAllPages();
+  const sel = getPersistedSelection();
+  document.querySelectorAll('.order-check').forEach(el => {
+    el.checked = shouldCheck;
+    if (shouldCheck) sel.add(el.value); else sel.delete(el.value);
+  });
+  checkbox.checked = shouldCheck;
+  savePersistedSelection(sel);
+  updateSelectedCountBadge();
+}
+
+function selectAllPages() {
+  selectAllMatching = true;
+  document.getElementById('selectAllField').value = '1';
+  document.querySelectorAll('.order-check').forEach(el => { el.checked = true; el.disabled = true; });
+  const checkAll = document.getElementById('checkAll');
+  if (checkAll) { checkAll.checked = true; checkAll.disabled = true; }
+  document.getElementById('selectAllBanner').style.display = '';
+  updateSelectedCountBadge();
+}
+
+function clearSelectAllPages() {
+  selectAllMatching = false;
+  document.getElementById('selectAllField').value = '0';
+  document.querySelectorAll('.order-check').forEach(el => { el.checked = false; el.disabled = false; });
+  const checkAll = document.getElementById('checkAll');
+  if (checkAll) { checkAll.checked = false; checkAll.disabled = false; }
+  document.getElementById('selectAllBanner').style.display = 'none';
+  restorePersistedSelection();
+}
+
+// PDF tugmasi (form submit) bosilganda, joriy sahifada ko'rinmayotgan, lekin
+// boshqa sahifalarda tanlangan buyurtmalar uchun ham hidden input qo'shadi.
+function prepareBulkSubmit() {
+  document.getElementById('selectAllField').value = selectAllMatching ? '1' : '0';
+  document.querySelectorAll('#ordersForm input.injected-order-id').forEach(el => el.remove());
+  if (selectAllMatching) return;
+
+  const sel = getPersistedSelection();
+  const onPageIds = new Set(Array.from(document.querySelectorAll('.order-check')).map(el => el.value));
+  const form = document.getElementById('ordersForm');
+  sel.forEach(id => {
+    if (!onPageIds.has(id)) {
+      const input = document.createElement('input');
+      input.type = 'hidden';
+      input.name = 'order_ids';
+      input.value = id;
+      input.className = 'injected-order-id';
+      form.appendChild(input);
+    }
+  });
+}
+
+function markDelivered() {
+  const params = new URLSearchParams();
+
+  if (selectAllMatching) {
+    if (!confirm('Filtrga mos barcha {{ paginator.count }} ta buyurtmani "Yetkazildi" deb belgilaysizmi?')) return;
+    params.append('select_all', '1');
+    params.append('book_id', '{{ selected_book_id }}');
+    params.append('q', '{{ search_q|escapejs }}');
+  } else {
+    const ids = Array.from(getPersistedSelection());
+    if (ids.length === 0) { alert("Avval buyurtmalarni tanlang"); return; }
+    if (!confirm(`${ids.length} ta buyurtmani "Yetkazildi" deb belgilaysizmi?`)) return;
+    ids.forEach(id => params.append('order_ids', id));
+  }
+
+  fetch("{% url 'book_orders:book-order-bulk-deliver' %}", {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]').value,
+    },
+    body: params.toString(),
+  }).then(r => r.json()).then(data => {
+    if (data.ok) {
+      clearPersistedSelection();
+      location.reload();
+    } else {
+      alert('Xatolik yuz berdi');
+    }
+  });
+}
+</script>
+
+{% include "tg_panel/_webapp.html" %}
+{% include "_vz_end.html" %}
+</body>
+</html>

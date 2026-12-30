@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bonus kitoblar</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.css" rel="stylesheet">
+<style>
+  body { background: #f0f2f5; font-family: 'Segoe UI', sans-serif; }
+  .navbar { background: #1a237e; }
+  .box { background: #fff; border-radius: 12px; padding: 12px; box-shadow: 0 1px 4px rgba(0,0,0,.06); }
+  .chip { display: inline-block; border: 1px solid #d0d4e4; border-radius: 20px; padding: 5px 14px;
+          font-size: .88rem; color: #333; text-decoration: none; background: #fff; margin: 2px; white-space: nowrap; }
+  .chip.active { background: #1a237e; color: #fff; border-color: #1a237e; }
+  .chip .cnt { opacity: .75; margin-left: 5px; font-weight: 600; }
+  .row-b { background: #fff; border-radius: 12px; padding: 12px 14px; margin-bottom: 8px; box-shadow: 0 1px 4px rgba(0,0,0,.06); }
+  .meta { font-size: .8rem; color: #777; }
+</style>
+{% include "_vz_head.html" %}
+</head>
+<body class="vz">
+{% include "_vz_sidebar.html" %}
+<nav class="navbar navbar-dark px-3 py-2 mb-3">
+  <span class="navbar-brand fw-bold"><i class="bi bi-book-fill me-2"></i>Bonus kitoblar</span>
+  <div class="d-flex gap-2">
+    <a href="/talabalar/" class="btn btn-outline-light btn-sm"><i class="bi bi-people"></i> Talabalar</a>
+  </div>
+</nav>
+{% include "_hub_tabs.html" %}
+
+<div class="container" style="max-width:960px">
+  <div class="alert alert-light border small">
+    Kurs narxining <b>{{ percent }}%</b> va undan ko'pini to'lagan talabalar shu ro'yxatga avtomatik tushadi.
+    Bosqichlar: <b>Yuborilishi kerak</b> → <b>Yuborildi</b> (admin belgilaydi) → <b>Oldi / Olmadi</b> (operator qo'ng'iroq qilib belgilaydi).
+    Jami: <b>{{ total }}</b>.
+  </div>
+
+  <form method="get" class="box mb-3">
+    <input type="hidden" name="stage" value="{{ stage }}">
+    <div class="row g-2">
+      <div class="col-12 col-md-6"><input name="q" value="{{ q }}" class="form-control" placeholder="🔍 Ism, telefon yoki Telegram ID"></div>
+      {% if courses|length > 1 %}
+      <div class="col-6 col-md-3">
+        <select name="course" class="form-select" onchange="this.form.submit()">
+          <option value="">Barcha kurslar</option>
+          {% for c in courses %}<option value="{{ c.id }}" {% if course_id == c.id|stringformat:"s" %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
+        </select>
+      </div>
+      {% endif %}
+      <div class="col-6 col-md-3 d-grid"><button class="btn btn-primary">Qidirish</button></div>
+    </div>
+    <div class="mt-2 d-flex justify-content-between flex-wrap">
+      <div>
+        {% for key, label, cnt in stages %}
+          <a class="chip {% if stage == key %}active{% endif %}" href="?stage={{ key }}&q={{ q|urlencode }}&course={{ course_id }}">{{ label }}<span class="cnt">{{ cnt }}</span></a>
+        {% endfor %}
+      </div>
+      <div class="mt-1">
+        <a class="btn btn-sm btn-outline-success" href="/kitoblar/export/?stage={{ stage }}&q={{ q|urlencode }}&course={{ course_id }}"><i class="bi bi-download"></i> CSV (joriy bosqich)</a>
+        {% if is_super and stage != 'eligible' %}
+        <a class="btn btn-sm btn-success" href="/kitoblar/royxat/?fmt=xlsx&stage={{ stage }}&q={{ q|urlencode }}&course={{ course_id }}&until={{ until|urlencode }}"><i class="bi bi-file-earmark-excel"></i> Excel (hammasi: {{ stage_total }})</a>
+        {% endif %}
+        {% if is_super and stage == 'eligible' %}
+        <a class="btn btn-sm btn-danger" href="/kitoblar/royxat/?fmt=pdf&stage=eligible&q={{ q|urlencode }}&course={{ course_id }}&until={{ until|urlencode }}"><i class="bi bi-file-earmark-pdf"></i> PDF</a>
+        <a class="btn btn-sm btn-primary" href="/kitoblar/royxat/?fmt=docx&stage=eligible&q={{ q|urlencode }}&course={{ course_id }}&until={{ until|urlencode }}"><i class="bi bi-file-earmark-word"></i> Word</a>
+        <a class="btn btn-sm btn-success" href="/kitoblar/royxat/?fmt=xlsx&stage=eligible&q={{ q|urlencode }}&course={{ course_id }}&until={{ until|urlencode }}"><i class="bi bi-file-earmark-excel"></i> Excel</a>
+        {% endif %}
+        <a class="btn btn-sm btn-outline-secondary" href="/kitoblar/export/?q={{ q|urlencode }}&course={{ course_id }}"><i class="bi bi-download"></i> CSV (hammasi)</a>
+      </div>
+    </div>
+  </form>
+
+  {% if is_super and stage == 'eligible' and items %}
+  <div class="box mb-2 d-flex flex-wrap gap-2 align-items-center">
+    <label class="mb-0"><input type="checkbox" id="selAll" checked onchange="document.querySelectorAll('.bsel').forEach(c => c.checked = this.checked)"> Hammasini tanlash</label>
+    <button class="btn btn-sm btn-primary ms-auto" onclick="bulkSent(false)"><i class="bi bi-box-seam"></i> Tanlanganlarni "Yuborildi" deb belgilash</button>
+    <button class="btn btn-sm btn-outline-primary" onclick="bulkSent(true)">Ro'yxatdagi hammasini belgilash ({{ counts.eligible }})</button>
+  </div>
+  {% endif %}
+
+  {% for b in items %}
+  <div class="row-b" id="b{{ b.id }}">
+    <div class="d-flex justify-content-between align-items-start gap-2 flex-wrap">
+      <div>
+        {% if is_super and stage == 'eligible' %}<input type="checkbox" class="bsel me-1" value="{{ b.id }}" checked>{% endif %}
+        <a href="/talabalar/{{ b.student_id }}/" class="fw-semibold text-decoration-none">{{ b.student.full_name }}</a>
+        <div class="meta">
+          {% if b.student.phone %}📞 <a href="tel:{{ b.student.phone }}">{{ b.student.phone }}</a>{% endif %}
+          {% if b.student.phone2 %} · 📞 <a href="tel:{{ b.student.phone2 }}">{{ b.student.phone2 }}</a>{% endif %}
+          · {{ b.course.name }}
+        </div>
+        <div class="meta">💰 {{ b.paid|floatformat:"0g" }} / {{ b.total|floatformat:"0g" }} ({{ b.percent }}%) · ro'yxatga tushdi: {{ b.eligible_at|date:"d.m.Y" }}</div>
+        {% if b.sent_at %}<div class="meta">📦 Yuborildi: {{ b.sent_at|date:"d.m.Y H:i" }}{% if b.sent_by %} — {{ b.sent_by.username }}{% endif %}{% if b.sent_note %} · {{ b.sent_note }}{% endif %}</div>{% endif %}
+        {% if b.confirmed_at %}<div class="meta">☎️ Operator: {{ b.confirmed_at|date:"d.m.Y H:i" }}{% if b.confirmed_by %} — {{ b.confirmed_by.username }}{% endif %}{% if b.confirm_note %} · {{ b.confirm_note }}{% endif %}</div>{% endif %}
+      </div>
+      <div class="d-flex gap-2 align-items-start flex-wrap">
+        {% if is_super and b.stage == 'eligible' or is_super and b.stage == 'not_received' %}
+          <button class="btn btn-sm btn-primary" onclick="markSent({{ b.id }})"><i class="bi bi-box-seam"></i> {% if b.stage == 'not_received' %}Qayta yuborildi{% else %}Yuborildi{% endif %}</button>
+        {% endif %}
+        {% if b.stage != 'eligible' %}
+          <button class="btn btn-sm btn-success" onclick="confirmBook({{ b.id }}, true)"><i class="bi bi-check-circle"></i> Oldi</button>
+          <button class="btn btn-sm btn-outline-danger" onclick="confirmBook({{ b.id }}, false)"><i class="bi bi-x-circle"></i> Olmadi</button>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+  {% empty %}
+  <div class="text-center text-muted py-5">Bu bosqichda talaba yo'q.</div>
+  {% endfor %}
+</div>
+
+<script>
+function csrf() {
+  const m = document.cookie.match(/csrftoken=([^;]+)/); return m ? m[1] : '';
+}
+async function post(url, body) {
+  const r = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf()},
+                              credentials: 'same-origin', body: JSON.stringify(body || {})});
+  let d = {}; try { d = await r.json(); } catch (e) {}
+  if (!r.ok || !d.ok) { alert(d.error || 'Xatolik'); return false; }
+  location.reload(); return true;
+}
+function markSent(id) {
+  const note = prompt("Yuborish usuli / trek raqami (ixtiyoriy):", "");
+  if (note === null) return;
+  post('/kitoblar/' + id + '/yuborildi/', {note});
+}
+async function bulkSent(all) {
+  const ids = [...document.querySelectorAll('.bsel:checked')].map(c => parseInt(c.value));
+  if (!all && !ids.length) { alert('Hech kim tanlanmagan'); return; }
+  if (!confirm((all ? "Ro'yxatdagi HAMMA" : ids.length + " ta") + " talaba uchun kitob yuborildi deb belgilansinmi?")) return;
+  const note = prompt("Yuborish usuli / trek (ixtiyoriy):", "");
+  if (note === null) return;
+  const body = {until: "{{ until }}", course: "{{ course_id }}", note};
+  if (all) body.all = true; else body.ids = ids;
+  const r = await fetch('/kitoblar/yuborildi-hammasi/', {method: 'POST', credentials: 'same-origin',
+    headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf()}, body: JSON.stringify(body)});
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || !d.ok) { alert(d.error || 'Xatolik'); return; }
+  alert(d.count + " ta talaba belgilandi"); location.reload();
+}
+function confirmBook(id, received) {
+  const note = prompt(received ? "Izoh (ixtiyoriy):" : "Nega olmadi? (izoh):", "");
+  if (note === null) return;
+  post('/kitoblar/' + id + '/tasdiq/', {received, note});
+}
+</script>
+{% include "tg_panel/_webapp.html" %}
+{% include "_vz_end.html" %}
+</body>
+</html>

@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Talabalar bazasi</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.css" rel="stylesheet">
+<style>
+  body { background: #f0f2f5; font-family: 'Segoe UI', sans-serif; }
+  .navbar { background: #1a237e; }
+  .card { border: none; border-radius: 12px; box-shadow: 0 1px 4px rgba(0,0,0,.06); }
+  table thead th { background: #f8f9fa; font-size: .85rem; color: #555; }
+  .b { display: inline-block; border-radius: 12px; padding: 1px 8px; font-size: .75rem; margin: 1px; white-space: nowrap; }
+  .b-active { background: #d4edda; color: #155724; }
+  .b-removed { background: #f8d7da; color: #721c24; }
+  .b-registered { background: #e9ecef; color: #495057; }
+  .b-unclear { background: #fff3cd; color: #856404; }
+  .b-old { opacity: .6; }
+</style>
+{% include "_vz_head.html" %}
+</head>
+<body class="vz">
+{% include "_vz_sidebar.html" %}
+<nav class="navbar navbar-dark px-3 py-2 mb-3">
+  <span class="navbar-brand fw-bold">🗄 Talabalar bazasi</span>
+  <span class="text-white-50 small">Bazada jami {{ all_total }} ta talaba · o'qigan va o'qiyotgan, eski kurslar ham</span>
+</nav>
+{% include "_hub_tabs.html" %}
+
+<div class="container-fluid px-4">
+  {% for m in messages %}<div class="alert alert-{% if m.tags == 'error' %}danger{% else %}{{ m.tags }}{% endif %} py-2">{{ m }}</div>{% endfor %}
+
+  <div class="card mb-3"><div class="card-body">
+    <form method="get" class="row g-2 align-items-end">
+      <div class="col-6 col-md-3">
+        <label class="form-label small fw-semibold mb-1">Kurs (o'qigan/o'qiyotgan)</label>
+        <select name="course" class="form-select form-select-sm" onchange="this.form.submit()">
+          <option value="">— Barcha kurslar —</option>
+          {% for c in courses %}<option value="{{ c.id }}" {% if f.course == c.id|stringformat:"s" %}selected{% endif %}>{{ c.name }}{% if not c.is_active %} (arxiv){% endif %}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="form-label small fw-semibold mb-1">Holati (tanlangan kursda)</label>
+        <select name="status" class="form-select form-select-sm" {% if not course %}disabled title="Avval kursni tanlang"{% endif %} onchange="this.form.submit()">
+          <option value="">— Barchasi —</option>
+          {% for k, l in status_choices %}<option value="{{ k }}" {% if f.status == k %}selected{% endif %}>{{ l }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-6 col-md-3">
+        <label class="form-label small fw-semibold mb-1">Kursda o'qimaganlar (yangi kurs e'loni uchun)</label>
+        <select name="not_course" class="form-select form-select-sm" onchange="this.form.submit()">
+          <option value="">—</option>
+          {% for c in courses %}<option value="{{ c.id }}" {% if f.not_course == c.id|stringformat:"s" %}selected{% endif %}>{{ c.name }} da yo'q</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="form-label small fw-semibold mb-1">Tarix</label>
+        <select name="scope" class="form-select form-select-sm" onchange="this.form.submit()">
+          <option value="">— Hammasi —</option>
+          {% for k, l in scope_choices %}<option value="{{ k }}" {% if f.scope == k %}selected{% endif %}>{{ l }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="form-label small fw-semibold mb-1">Viloyat</label>
+        <select name="viloyat" class="form-select form-select-sm" onchange="this.form.submit()">
+          <option value="">— Barchasi —</option>
+          {% for v in viloyatlar %}<option value="{{ v }}" {% if f.viloyat == v %}selected{% endif %}>{{ v }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="form-label small fw-semibold mb-1">Bot</label>
+        <select name="blocked" class="form-select form-select-sm" onchange="this.form.submit()">
+          <option value="">— Hammasi —</option>
+          <option value="0" {% if f.blocked == '0' %}selected{% endif %}>Xabar olishi mumkin</option>
+          <option value="1" {% if f.blocked == '1' %}selected{% endif %}>Botni bloklagan</option>
+        </select>
+      </div>
+      <div class="col-12 col-md-4">
+        <label class="form-label small fw-semibold mb-1">Qidirish</label>
+        <input type="text" name="q" value="{{ f.q }}" class="form-control form-control-sm" placeholder="🔍 Ism familya, telefon yoki Telegram ID">
+      </div>
+      <div class="col-auto d-flex gap-2">
+        <button class="btn btn-primary btn-sm">Qidirish</button>
+        <a href="/baza/" class="btn btn-outline-secondary btn-sm">✕ Tozalash</a>
+        <a href="/baza/?{{ qs }}{% if qs %}&{% endif %}csv=1" class="btn btn-outline-success btn-sm"><i class="bi bi-download"></i> CSV</a>
+      </div>
+    </form>
+  </div></div>
+
+  <div class="d-flex flex-wrap gap-3 align-items-center mb-2">
+    <span><b>{{ total }}</b> ta talaba topildi</span>
+    <span class="text-success small">📨 xabar olishi mumkin: <b>{{ deliverable }}</b></span>
+    {% if blocked %}<span class="text-danger small">🚫 botni bloklagan: {{ blocked }}</span>{% endif %}
+    {% if total %}<button class="btn btn-sm btn-primary ms-auto" data-bs-toggle="collapse" data-bs-target="#sendBox"><i class="bi bi-send"></i> Shu ro'yxatga xabar yuborish</button>{% endif %}
+  </div>
+
+  <div class="collapse {% if text %}show{% endif %} mb-3" id="sendBox"><div class="card"><div class="card-body">
+    <form method="post" onsubmit="return confirm('{{ deliverable }} ta talabaga xabar yuboriladi. Tasdiqlaysizmi?')">
+      {% csrf_token %}
+      {% for k, v in f.items %}{% if v %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endif %}{% endfor %}
+      <input type="hidden" name="action" value="send">
+      <label class="form-label small fw-semibold">Xabar matni (HTML ruxsat etilmaydi; bot orqali yuboriladi)</label>
+      <textarea name="text" rows="5" maxlength="{{ max_len }}" class="form-control" placeholder="Yangi kurs e'loni...">{{ text }}</textarea>
+      <div class="small text-muted mt-1">Almashtiriladi: {% for k, d in placeholders %}<code title="{{ d }}">{{ k }}</code> {% endfor %}
+        · {{ sample_name }}{% if not course %} · {sana}/{qoldiq} faqat bitta kurs tanlanganda to'ladi{% endif %}</div>
+      <button class="btn btn-danger btn-sm mt-2"><i class="bi bi-send"></i> Yuborish ({{ deliverable }} kishiga)</button>
+    </form>
+  </div></div></div>
+
+  <div class="card"><div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-hover mb-0 align-middle">
+        <thead><tr><th class="ps-3">#</th><th>F.I.Sh</th><th>Telegram ID</th><th>Telefon</th><th>Viloyat</th><th class="pe-3">Kurslar va holati</th></tr></thead>
+        <tbody>
+        {% for s, items in rows %}
+          <tr>
+            <td class="ps-3 text-muted small">{{ page.start_index|add:forloop.counter0 }}</td>
+            <td><a href="/talabalar/{{ s.id }}/" class="fw-semibold text-decoration-none">{{ s.full_name }}</a>{% if s.bot_blocked_at %} <span title="Botni bloklagan">🚫</span>{% endif %}</td>
+            <td class="small"><code>{{ s.telegram_id }}</code></td>
+            <td class="small">{{ s.phone }}{% if s.phone2 %}<br><span class="text-muted">{{ s.phone2 }}</span>{% endif %}</td>
+            <td class="small">{{ s.viloyat }}{% if s.tuman %}, {{ s.tuman }}{% endif %}</td>
+            <td class="pe-3">
+              {% for c, bucket, free, reason in items %}
+                <span class="b b-{{ bucket }}{% if not c.is_active %} b-old{% endif %}" title="{{ reason }}">{{ c.name }}: {% if bucket == 'active' %}aktiv{% elif bucket == 'removed' %}chiqarilgan{% elif bucket == 'registered' %}to'lamagan{% else %}noaniq{% endif %}{% if free %} 🎁{% endif %}</span>
+              {% empty %}<span class="text-muted small">kurs yo'q</span>{% endfor %}
+            </td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="6" class="text-center text-muted py-4">Hech narsa topilmadi</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div></div>
+
+  {% if page.paginator.num_pages > 1 %}
+  <div class="d-flex justify-content-between align-items-center mt-3">
+    <div class="text-muted small">{{ page.start_index }}–{{ page.end_index }} / {{ total }}</div>
+    <ul class="pagination pagination-sm mb-0">
+      {% if page.has_previous %}<li class="page-item"><a class="page-link" href="?{{ qs }}&page={{ page.previous_page_number }}">‹</a></li>{% endif %}
+      <li class="page-item disabled"><span class="page-link">{{ page.number }} / {{ page.paginator.num_pages }}</span></li>
+      {% if page.has_next %}<li class="page-item"><a class="page-link" href="?{{ qs }}&page={{ page.next_page_number }}">›</a></li>{% endif %}
+    </ul>
+  </div>
+  {% endif %}
+</div>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+{% include "tg_panel/_webapp.html" %}
+{% include "_vz_end.html" %}
+</body>
+</html>

@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Panel</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  body {
+    margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+    font-family: 'Segoe UI', sans-serif; text-align: center; padding: 24px; box-sizing: border-box;
+    background: var(--tg-theme-bg-color, #f0f2f5); color: var(--tg-theme-text-color, #222);
+  }
+  .box { max-width: 360px; }
+  .spinner {
+    width: 40px; height: 40px; margin: 0 auto 16px; border-radius: 50%;
+    border: 4px solid rgba(127,127,127,.25); border-top-color: var(--tg-theme-button-color, #1a237e);
+    animation: spin .8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .err { font-size: 1rem; line-height: 1.5; }
+  .muted { color: var(--tg-theme-hint-color, #888); font-size: .85rem; margin-top: 10px; }
+  a { color: var(--tg-theme-link-color, #1a237e); }
+</style>
+</head>
+<body>
+<div class="box">
+  <div id="loading"><div class="spinner"></div><div>Kirilmoqda…</div></div>
+  <div id="error" class="err" style="display:none"></div>
+</div>
+
+<script>
+(function () {
+  var tg = window.Telegram && window.Telegram.WebApp;
+  var csrf = "{{ csrf_token }}";
+  var nextUrl = "{{ next|escapejs }}";
+
+  function fail(html) {
+    document.getElementById('loading').style.display = 'none';
+    var el = document.getElementById('error');
+    el.innerHTML = html;
+    el.style.display = 'block';
+  }
+
+  if (!tg || !tg.initData) {
+    // Telegram tashqarisi (oddiy brauzer): LOGIN_URL shu sahifa bo'lgani uchun
+    // odatdagi parolli login'ga yo'naltiramiz, next saqlanadi
+    window.location.replace('/mng-panel/login/?next=' + encodeURIComponent(nextUrl || '/'));
+    return;
+  }
+  tg.ready();
+  tg.expand();
+
+  fetch('/tg-panel/auth/', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf},
+    body: JSON.stringify({init_data: tg.initData, next: nextUrl})
+  })
+    .then(function (r) { return r.json().catch(function () { return {ok: false}; }); })
+    .then(function (d) {
+      if (d.ok) {
+        window.location.replace(d.redirect);
+      } else {
+        var extra = d.telegram_id ? "<div class='muted'>Telegram ID: <b>" + d.telegram_id + "</b></div>" : "";
+        fail("⛔ " + (d.error || "Kirishda xatolik") + extra);
+      }
+    })
+    .catch(function () { fail("Tarmoq xatosi. Qaytadan urinib ko'ring."); });
+})();
+</script>
+</body>
+</html>

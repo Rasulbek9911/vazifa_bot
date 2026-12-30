@@ -1,6 +1,6 @@
 """
-PDF hisobot generatori — 50 savollik testlar uchun
-Struktura: №, F.I.Sh, Fan (1-35)/70, Ped (36-50)/30, Jami/100, Toifa
+PDF hisobot generatori — istalgan savol sonli testlar uchun (1-35 Fan, 36-oxiri Ped)
+Struktura: №, F.I.Sh, Fan (1-35)/70, Ped (36-oxiri)/..., Jami, Toifa
 """
 import io
 import re
@@ -42,24 +42,28 @@ def _parse_answers(s: str) -> list[str]:
     return list(re.sub(r'[^a-zx]', '', s))
 
 
-def calc_fan_ped(correct_str: str, student_str: str):
+def calc_fan_ped(correct_str: str, student_str: str, ball_per_answer: int = 2):
     """
-    50 savollik test uchun fan va ped balllarini hisoblaydi.
-    Qaytaradi: (fan_ball, ped_ball) yoki (None, None) agar 50 savol bo'lmasa.
+    Istalgan savol sonli test uchun fan va ped balllarini hisoblaydi
+    (1-35 -> Fan, 36-oxirigacha -> Ped, saytdagi _calc_fan_ped bilan bir xil qoida).
+    `ball_per_answer` — har to'g'ri javobga necha ball (standart 2).
+    Qaytaradi: (fan_ball, ped_ball) yoki (None, None) agar savollar bo'sh bo'lsa.
     """
     correct = _parse_answers(correct_str)
-    if len(correct) != 50:
+    total = len(correct)
+    if total == 0:
         return None, None
 
     student = _parse_answers(student_str)
     # Savol soni yetmasa bo'sh javob deb hisoblaymiz
-    while len(student) < 50:
+    while len(student) < total:
         student.append("")
 
-    fan_correct = sum(1 for i in range(35) if correct[i] == student[i])
-    ped_correct = sum(1 for i in range(35, 50) if correct[i] == student[i])
+    fan_len = min(35, total)
+    fan_correct = sum(1 for i in range(fan_len) if correct[i] == student[i])
+    ped_correct = sum(1 for i in range(fan_len, total) if correct[i] == student[i])
 
-    return fan_correct * 2, ped_correct * 2
+    return fan_correct * ball_per_answer, ped_correct * ball_per_answer
 
 
 def generate_coin_rating_pdf(course, wallets: list, group_name: str = None) -> io.BytesIO:
@@ -207,9 +211,12 @@ def generate_topic_pdf(topic, tasks: list) -> io.BytesIO:
 
 def generate_coin_monthly_pdf(course, rows: list, group_name: str = None, month_label: str = "") -> io.BytesIO:
     """
-    Oylik tanga hisoboti (streak yo'q).
-    rows: [{'wallet__student__full_name': ..., 'oylik': ...}, ...]
+    Oylik tanga hisoboti.
+    rows: [{'wallet__student__full_name': ..., 'oylik': ...}, ...] — streak yo'q (umumiy reyting)
+          yoki [{..., 'streak': ..., 'longest_streak': ...}, ...] — guruh bo'yicha, oy-reset streak bilan
     """
+    has_streak = bool(rows) and 'streak' in rows[0]
+
     hdr_style = ParagraphStyle("mhdr2", fontName="DejaVu-Bold", fontSize=9, alignment=1, leading=11)
     cell_style = ParagraphStyle("mcell2", fontName="DejaVu", fontSize=9, leading=11)
     cell_c = ParagraphStyle("mcell_c2", fontName="DejaVu", fontSize=9, alignment=1, leading=11)
@@ -219,11 +226,20 @@ def generate_coin_monthly_pdf(course, rows: list, group_name: str = None, month_
     def c(t): return Paragraph(str(t), cell_style)
     def cc(t): return Paragraph(str(t), cell_c)
 
-    data = [[h("№"), h("F.I.Sh"), h("Oylik\ntanga")]]
-    for i, row in enumerate(rows, 1):
-        data.append([cc(i), c(row['wallet__student__full_name']), cc(row['oylik'])])
+    if has_streak:
+        data = [[h("№"), h("F.I.Sh"), h("Oylik\ntanga"), h("Oy\nstreak"), h("Oy eng\nuzun streak")]]
+        for i, row in enumerate(rows, 1):
+            data.append([
+                cc(i), c(row['wallet__student__full_name']), cc(row['oylik']),
+                cc(row['streak']), cc(row['longest_streak']),
+            ])
+        col_widths = [12 * mm, 72 * mm, 30 * mm, 22 * mm, 26 * mm]
+    else:
+        data = [[h("№"), h("F.I.Sh"), h("Oylik\ntanga")]]
+        for i, row in enumerate(rows, 1):
+            data.append([cc(i), c(row['wallet__student__full_name']), cc(row['oylik'])])
+        col_widths = [12 * mm, 110 * mm, 40 * mm]
 
-    col_widths = [12 * mm, 110 * mm, 40 * mm]
     table = Table(data, colWidths=col_widths, repeatRows=1)
     table.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#2E5596")),
@@ -375,6 +391,136 @@ def generate_group_matrix_pdf(group_name, topics: list, tasks_map: dict, student
         rightMargin=12 * mm, leftMargin=12 * mm,
         topMargin=10 * mm, bottomMargin=10 * mm,
     )
+    doc.build(story)
+    buffer.seek(0)
+    return buffer
+
+
+# ═══════════════════════════════════════════════════════════════════════
+#  BIRLASHTIRILGAN PDF (multi-source): vazifa + sayt + bot
+# ═══════════════════════════════════════════════════════════════════════
+
+_MANBA_STYLES = {
+    "vazifa": ("📚 vazifa", colors.HexColor("#EEF2FA")),
+    "sayt":   ("🌐 sayt",   colors.HexColor("#E8F5F0")),
+    "bot":    ("🤖 bot",    colors.HexColor("#FEF3E0")),
+}
+
+
+def generate_merged_pdf(rows: list, savol_count: int,
+                        source_labels: list, ball_per_answer: int = 2,
+                        columns: dict = None) -> io.BytesIO:
+    """Birlashtirilgan multi-source PDF hisoboti.
+
+    rows: [{"telegram_id", "full_name", "fan_ball", "ped_ball", "jami",
+            "toifa", "yechilgan_at", "manba"}], jami bo'yicha sortlangan
+    savol_count: barcha manbadagi savollar soni (bir xil bo'lishi shart)
+    source_labels: [str, str, ...] — PDF sarlavhasi uchun manba nomlari
+    ball_per_answer: har to'g'ri javobga necha ball (max/sarlavha hisoblash uchun)
+    columns: {fan, ped, jami, toifa, manba: bool} — qaysi ustunlar ko'rinsin
+    (№ va F.I.Sh har doim majburiy). None bo'lsa — hammasi ko'rinadi.
+    """
+    columns = columns or {}
+    def _col_on(key):
+        return columns.get(key, True)
+
+    max_fan = min(35, savol_count) * ball_per_answer
+    max_ped = max(0, savol_count - 35) * ball_per_answer
+    max_jami = max_fan + max_ped
+
+    hdr_style = ParagraphStyle("hdr", fontName="DejaVu-Bold", fontSize=9,
+                               alignment=1, leading=11)
+    cell_style = ParagraphStyle("cell", fontName="DejaVu", fontSize=9, leading=11)
+    cell_center = ParagraphStyle("cell_c", fontName="DejaVu", fontSize=9,
+                                 alignment=1, leading=11)
+    title_style = ParagraphStyle("title", fontName="DejaVu-Bold", fontSize=11,
+                                 alignment=1, spaceAfter=4)
+    source_style = ParagraphStyle("src", fontName="DejaVu", fontSize=8,
+                                  alignment=1, leading=10, textColor=colors.HexColor("#555555"))
+
+    def h(text):
+        return Paragraph(text, hdr_style)
+
+    def c(text):
+        return Paragraph(str(text), cell_style)
+
+    def cc(text):
+        return Paragraph(str(text), cell_center)
+
+    # (ustun kaliti, kengligi, sarlavha paragraph, qator qiymat funksiyasi)
+    col_defs = [
+        ("no", 12 * mm, h("№"), lambda i, r: cc(i)),
+        ("name", 78 * mm, h("F.I.Sh"), lambda i, r: c(r.get("full_name") or "—")),
+    ]
+    if _col_on("fan"):
+        col_defs.append((
+            "fan", 26 * mm, h(f"Fan\n(1-{min(35, savol_count)})\n/{max_fan}"),
+            lambda i, r: cc(r.get("fan_ball") or 0),
+        ))
+    if _col_on("ped"):
+        col_defs.append((
+            "ped", 26 * mm,
+            h(f"Ped\n(36-{savol_count})\n/{max_ped}") if max_ped else h(f"—"),
+            lambda i, r: cc(r.get("ped_ball") or 0),
+        ))
+    if _col_on("jami"):
+        col_defs.append((
+            "jami", 22 * mm, h(f"Jami\n/{max_jami}"),
+            lambda i, r: cc(r.get("jami") or 0),
+        ))
+    if _col_on("toifa"):
+        col_defs.append((
+            "toifa", 30 * mm, h("Toifa"),
+            lambda i, r: cc(r.get("toifa") or "—"),
+        ))
+    if _col_on("manba"):
+        col_defs.append((
+            "manba", 30 * mm, h("Manba"),
+            lambda i, r: cc(_MANBA_STYLES.get(r.get("manba", "?"), (r.get("manba", "?"), colors.white))[0]),
+        ))
+
+    header_row = [d[2] for d in col_defs]
+    col_widths = [d[1] for d in col_defs]
+
+    data = [header_row]
+    row_colors = []
+    for i, r in enumerate(rows, 1):
+        manba = r.get("manba", "?")
+        _, bg = _MANBA_STYLES.get(manba, (manba, colors.white))
+        data.append([d[3](i, r) for d in col_defs])
+        row_colors.append(bg)
+
+    table = Table(data, colWidths=col_widths, repeatRows=1)
+
+    style = [
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#2E5596")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("ALIGN", (0, 0), (-1, 0), "CENTER"),
+        ("ROWHEIGHT", (0, 0), (0, 0), 36),
+        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#AAAAAA")),
+        ("LINEBELOW", (0, 0), (-1, 0), 1, colors.HexColor("#1A3A6E")),
+    ]
+    # Har qatorga manba bo'yicha rang
+    for idx, bg in enumerate(row_colors, 1):
+        style.append(("BACKGROUND", (0, idx), (-1, idx), bg))
+    table.setStyle(TableStyle(style))
+
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buffer, pagesize=landscape(A4),
+        rightMargin=12 * mm, leftMargin=12 * mm,
+        topMargin=10 * mm, bottomMargin=10 * mm,
+    )
+    story = [
+        Paragraph(
+            f"BIRLASHTIRILGAN HISOBOT — {len(rows)} ta talaba · {savol_count} savol · Max ball: {max_jami}",
+            title_style,
+        ),
+        Paragraph("Manbalar: " + "; ".join(source_labels[:10]), source_style),
+        Spacer(1, 3 * mm),
+        table,
+    ]
     doc.build(story)
     buffer.seek(0)
     return buffer

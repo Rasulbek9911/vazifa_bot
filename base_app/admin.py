@@ -9,24 +9,56 @@ from django.contrib.auth.models import User
 import csv
 from .models import (
     Course, Group, Student, Topic, Task, AttendanceSession, Attendance, FollowUp,
-    OperatorProfile, CoinWallet, CoinTransaction, ExamCheck,
+    OperatorProfile, StaffTelegram, TeacherProfile, HelpTask, SupportMessage, PayRate, WorkLog,
+    CoinWallet, CoinTransaction, ExamCheck,
+    PaymentIntent, CoursePaymeTransaction, CourseClickTransaction, CourseMembership,
 )
 
 
 class CourseAdmin(admin.ModelAdmin):
-    list_display = ('name', 'code', 'task_type', 'registration_strategy', 'has_assignments', 'admin_telegram_id', 'is_active', 'created_at')
-    list_filter = ('task_type', 'registration_strategy', 'has_assignments', 'is_active')
+    list_display = ('name', 'code', 'task_type', 'registration_strategy', 'payment_mode', 'has_assignments', 'admin_telegram_id', 'is_active', 'registration_open', 'support_enabled', 'created_at')
+    list_filter = ('task_type', 'registration_strategy', 'payment_mode', 'has_assignments', 'is_active', 'registration_open', 'support_enabled')
     search_fields = ('name', 'code', 'admin_telegram_id')
     readonly_fields = ('created_at',)
 
     fieldsets = (
         ('Asosiy ma`lumotlar', {
-            'fields': ('name', 'code', 'task_type', 'registration_strategy', 'has_assignments', 'admin_telegram_id', 'is_active')
+            'fields': ('name', 'code', 'task_type', 'registration_strategy', 'has_assignments', 'admin_telegram_id', 'is_active', 'registration_open', 'support_enabled')
+        }),
+        ("To'lov (bot orqali Payme/Click)", {
+            'fields': ('payment_mode', 'start_date', 'end_date', 'channel_telegram_id', 'channel_invite_link'),
+            'description': "start_date/end_date kunlik narxni hisoblashda ishlatiladi (end_date taxminiy "
+                            "qo'yiladi, kurs oxiriga yaqin aniq sanaga tahrirlanadi).",
         }),
         ('Qo`shimcha', {
             'fields': ('created_at',)
         }),
     )
+
+
+class PaymentIntentAdmin(admin.ModelAdmin):
+    list_display = ('id', 'plan', 'amount', 'status', 'created_at')
+    list_filter = ('status',)
+    search_fields = ('plan__student__full_name', 'plan__student__telegram_id')
+    readonly_fields = ('created_at',)
+
+
+class CoursePaymeTransactionAdmin(admin.ModelAdmin):
+    list_display = ('payme_id', 'intent', 'amount', 'state', 'created_at')
+    list_filter = ('state',)
+    search_fields = ('payme_id',)
+
+
+class CourseClickTransactionAdmin(admin.ModelAdmin):
+    list_display = ('click_trans_id', 'intent', 'amount', 'state', 'created_at')
+    list_filter = ('state',)
+    search_fields = ('click_trans_id', 'click_paydoc_id')
+
+
+class CourseMembershipAdmin(admin.ModelAdmin):
+    list_display = ('student', 'course', 'status', 'group_joined_at', 'channel_joined_at', 'updated_at')
+    list_filter = ('status', 'course')
+    search_fields = ('student__full_name', 'student__telegram_id')
 
 
 class AddPointsForm(forms.Form):
@@ -146,10 +178,10 @@ class GroupAdmin(admin.ModelAdmin):
 
 
 class StudentAdmin(admin.ModelAdmin):
-    list_display = ('full_name', 'telegram_id', 'get_groups', 'registered_course', 'role')
+    list_display = ('full_name', 'telegram_id', 'get_groups', 'get_courses', 'role')
     search_fields = ('full_name', 'telegram_id')
     list_filter = ('groups', 'registered_course', 'role')
-    
+
     def get_groups(self, obj):
         """Barcha guruhlarni ko'rsatish"""
         all_groups = obj.get_all_groups()
@@ -157,6 +189,17 @@ class StudentAdmin(admin.ModelAdmin):
             return ", ".join([g.name for g in all_groups])
         return "N/A"
     get_groups.short_description = 'Guruhlar'
+
+    def get_courses(self, obj):
+        """Studentning barcha guruhlaridan kelib chiqib, HAQIQIY (joriy) kurslar ro'yxatini ko'rsatadi.
+        Diqqat: 'registered_course' faqat ro'yxatdan o'tishdagi bitta kurs — student keyinchalik
+        boshqa guruh(lar)ga qo'shilsa, u yerda yangilanmaydi, shu sabab bu yerda ishlatilmaydi."""
+        all_groups = obj.get_all_groups()
+        course_names = sorted({g.course.name for g in all_groups if g.course})
+        if course_names:
+            return ", ".join(course_names)
+        return "N/A"
+    get_courses.short_description = 'Kurslar (joriy)'
 
 
 class TaskAdmin(admin.ModelAdmin):
@@ -303,10 +346,10 @@ class TaskAdmin(admin.ModelAdmin):
 
 
 class TopicAdmin(admin.ModelAdmin):
-    list_display = ('title', 'course', 'is_active', 'show_detailed_results', 'deadline', 'created_at')
+    list_display = ('title', 'course', 'is_active', 'activated_at', 'rating_month_override', 'show_detailed_results', 'sinov_kodi', 'deadline', 'created_at')
     list_filter = ('course', 'is_active', 'show_detailed_results')
-    search_fields = ('title',)
-    list_editable = ('show_detailed_results',)
+    search_fields = ('title', 'sinov_kodi')
+    list_editable = ('show_detailed_results', 'sinov_kodi')
     actions = ['export_detailed_rating_csv']
     
     def export_detailed_rating_csv(self, request, queryset):
@@ -397,7 +440,7 @@ class TopicAdmin(admin.ModelAdmin):
         
         # Agar hech qanday student topilmasa
         if not sorted_students:
-            task_type_name = "maxsus topshiriq" if task_type == "assignment" else "test"
+            task_type_name = "mock test" if task_type == "assignment" else "test"
             self.message_user(
                 request,
                 f"⚠️ {course.name} kursida {task_type_name} topshirgan studentlar topilmadi!",
@@ -834,6 +877,53 @@ class CustomUserAdmin(UserAdmin):
 admin.site.unregister(User)
 admin.site.register(User, CustomUserAdmin)
 
+
+@admin.register(StaffTelegram)
+class StaffTelegramAdmin(admin.ModelAdmin):
+    list_display = ('user', 'telegram_id', 'menu_button_set', 'linked_by', 'linked_at', 'last_login_at')
+    search_fields = ('user__username', 'telegram_id')
+    readonly_fields = ('linked_at', 'last_login_at')
+
+
+@admin.register(TeacherProfile)
+class TeacherProfileAdmin(admin.ModelAdmin):
+    list_display = ('user',)
+    filter_horizontal = ('operators',)
+
+
+@admin.register(HelpTask)
+class HelpTaskAdmin(admin.ModelAdmin):
+    list_display = ('id', 'student', 'created_by', 'assigned_to', 'status', 'created_at', 'closed_at')
+    list_filter = ('status', 'assigned_to')
+    search_fields = ('student__full_name', 'student__telegram_id', 'note')
+    raw_id_fields = ('student',)
+
+
+@admin.register(SupportMessage)
+class SupportMessageAdmin(admin.ModelAdmin):
+    list_display = ('student', 'direction', 'content_type', 'sender', 'delivery', 'is_read', 'created_at')
+    list_filter = ('direction', 'content_type', 'delivery', 'is_read')
+    search_fields = ('student__full_name', 'student__telegram_id', 'text')
+    raw_id_fields = ('student', 'task')
+
+
+@admin.register(PayRate)
+class PayRateAdmin(admin.ModelAdmin):
+    list_display = ('action', 'amount', 'updated_by', 'updated_at')
+    readonly_fields = ('updated_by', 'updated_at')
+
+    def save_model(self, request, obj, form, change):
+        obj.updated_by = request.user
+        super().save_model(request, obj, form, change)
+
+
+@admin.register(WorkLog)
+class WorkLogAdmin(admin.ModelAdmin):
+    list_display = ('user', 'action', 'student', 'amount', 'work_date', 'flagged', 'rejected')
+    list_filter = ('action', 'flagged', 'rejected', 'user')
+    date_hierarchy = 'work_date'
+    raw_id_fields = ('student', 'call', 'message', 'task', 'payment')
+
 admin.site.register(Course, CourseAdmin)
 admin.site.register(Group, GroupAdmin)
 admin.site.register(Student, StudentAdmin)
@@ -845,3 +935,33 @@ admin.site.register(FollowUp, FollowUpAdmin)
 admin.site.register(ExamCheck, ExamCheckAdmin)
 admin.site.register(CoinWallet, CoinWalletAdmin)
 admin.site.register(CoinTransaction, CoinTransactionAdmin)
+admin.site.register(PaymentIntent, PaymentIntentAdmin)
+admin.site.register(CoursePaymeTransaction, CoursePaymeTransactionAdmin)
+admin.site.register(CourseClickTransaction, CourseClickTransactionAdmin)
+admin.site.register(CourseMembership, CourseMembershipAdmin)
+
+from .models import CourseChannel  # noqa: E402
+
+
+@admin.register(CourseChannel)
+class CourseChannelAdmin(admin.ModelAdmin):
+    list_display = ('course', 'title', 'telegram_id')
+    list_filter = ('course',)
+
+
+from .models import CustomPriceTier  # noqa: E402
+
+
+@admin.register(CustomPriceTier)
+class CustomPriceTierAdmin(admin.ModelAdmin):
+    list_display = ('name', 'price', 'is_active')
+    list_editable = ('price', 'is_active')
+
+
+from .models import CourseStream
+
+
+@admin.register(CourseStream)
+class CourseStreamAdmin(admin.ModelAdmin):
+    list_display = ('name', 'course', 'price', 'start_date', 'end_date', 'is_active', 'registration_open')
+    list_filter = ('course', 'is_active')

@@ -1,0 +1,119 @@
+{% extends "dashboard/_base.html" %}
+{% block title %}Xabar yuborish{% endblock %}
+{% block content %}
+{% if not course %}<div class="card" style="margin-top:20px">Operator tizimi yoqilgan kurs yo'q.</div>{% else %}
+<div class="head"><h2>Xabar yuborish</h2><span class="muted">Telegram bot orqali (telefon SMS emas)</span></div>
+
+<form method="post" id="f">{% csrf_token %}
+<div class="cols" style="margin-top:0">
+  <div class="card">
+    <h2>1. Kimlarga</h2>
+    <div style="display:grid;gap:8px;margin-top:8px">
+      <select name="course" onchange="this.form.submit()">
+        {% for x in courses %}<option value="{{ x.id }}" {% if x.id == course.id %}selected{% endif %}>{{ x.name }}</option>{% endfor %}</select>
+      <select name="f" onchange="this.form.submit()" id="aud">
+        {% for g, items in audiences %}<optgroup label="{{ g }}">
+          {% for k, label in items %}<option value="{{ k }}" {% if k == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</optgroup>{% endfor %}
+        <optgroup label="Sinov"><option value="admins" {% if is_admins %}selected{% endif %}>🧪 Adminlar (faqat sinov)</option></optgroup>
+      </select>
+      {% if key == 'missing' or key == 'done' %}<select name="topic" onchange="this.form.submit()">
+        {% for t in topics %}<option value="{{ t.id }}" {% if t.id == topic.id %}selected{% endif %}>{{ t.title }}</option>{% endfor %}</select>{% endif %}
+      {% if key == 'absent' %}<select name="session" onchange="this.form.submit()">
+        {% for sid, when, n in sessions %}<option value="{{ sid }}" {% if sid == session.id %}selected{% endif %}>Dars: {{ when }} ({{ n }} kishi kelgan)</option>{% endfor %}</select>{% endif %}
+      {% if key != 'all_bot' and not is_admins %}<select name="group" onchange="this.form.submit()"><option value="">Barcha guruhlar</option>
+        {% for g in groups %}<option value="{{ g.id }}" {% if group_id == g.id|stringformat:"s" %}selected{% endif %}>{{ g.name }}</option>{% endfor %}</select>{% endif %}
+      <input name="q" value="{{ q }}" placeholder="Ism yoki telefon bo'yicha qidirish (ixtiyoriy)">
+    </div>
+    {% if is_admins %}<div style="margin-top:14px"><span class="muted">Qabul qiluvchilar:</span> <b style="font-size:1.6rem">{{ admin_count }}</b> <span class="muted">admin</span>
+      <div class="muted">Faqat adminlarga boradi. {ism}, {qoldiq} kabilar namuna talaba bilan to'ldiriladi. Talabalarga hech narsa ketmaydi.</div></div>
+    {% else %}
+    <div style="margin-top:14px"><span class="muted">Tanlangan:</span>
+      <b style="font-size:1.6rem">{{ total }}</b> <span class="muted">kishi</span>
+      {% if blocked %}<div class="muted">shundan {{ blocked }} tasi botni bloklagan — yuborilmaydi. Yetkaziladi: <b>{{ deliverable }}</b></div>{% endif %}
+    </div>
+    {% endif %}
+    {% if not is_admins %}<div style="margin-top:8px"><a class="muted" href="/dashboard/royxat/?f={{ key }}&course={{ course.id }}{% if group_id %}&group={{ group_id }}{% endif %}{% if topic %}&topic={{ topic.id }}{% endif %}{% if key == 'absent' and session %}&session={{ session.id }}{% endif %}" target="_blank">Ro'yxatni ko'rish →</a></div>{% endif %}
+  </div>
+
+  <div class="card">
+    <h2>2. Shablon (ixtiyoriy)</h2>
+    {% for val, label in categories %}
+      <div class="muted" style="margin-top:8px">{{ label }}</div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px">
+        {% for t in templates %}{% if t.category == val %}<button type="button" class="btn tpl" data-id="{{ t.id }}">{{ t.title }}</button>{% endif %}{% endfor %}
+      </div>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="card" style="margin-top:16px">
+  <h2>3. Xabar matni</h2>
+  <textarea name="text" id="text" rows="7" maxlength="{{ max_len }}" style="width:100%;margin-top:8px" placeholder="Matnni yozing yoki yuqoridan shablon tanlang...">{{ text }}</textarea>
+  <div class="muted" style="margin-top:6px">Har bir talaba uchun o'zgaradi:
+    {% for ph, desc in placeholders %}<a href="#" class="ph" data-ph="{{ ph }}" title="{{ desc }}"><b>{{ ph }}</b></a>{% if not forloop.last %} · {% endif %}{% endfor %}
+    <span> (bosing — matnga qo'shiladi)</span></div>
+
+  {% if samples %}<div style="margin-top:14px"><b>Ko'rinishi (dastlabki {{ samples|length }} kishi):</b>
+    {% for name, body in samples %}<div class="msg"><div class="muted">{{ name }}</div><div style="white-space:pre-wrap">{{ body }}</div></div>{% endfor %}</div>{% endif %}
+
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">
+    <button class="btn" name="action" value="preview">Ko'rib chiqish</button>
+    {% if is_admins %}<button class="btn pink" name="action" value="test">🧪 Adminlarga yuborish ({{ admin_count }})</button>
+    {% else %}<button class="btn pink" name="action" value="send" {% if not deliverable %}disabled{% endif %}
+      onclick="return confirm('{{ deliverable }} kishiga xabar yuborilsinmi? Qaytarib bo\'lmaydi.')">Yuborish ({{ deliverable }})</button>
+    <button class="btn on" name="action" value="test"
+      title="Xabar faqat adminlarga boradi, namuna talaba ma'lumotlari bilan to'ldiriladi">🧪 Adminlarga sinov</button>{% endif %}
+    <button type="button" class="btn" id="saveTpl">Shablon sifatida saqlash</button>
+  </div>
+</div>
+</form>
+
+<form method="post" action="/dashboard/xabar/shablon/" id="tplForm" style="display:none">{% csrf_token %}
+  <input name="id" id="tplId"><input name="title" id="tplTitle"><input name="category" id="tplCat"><textarea name="text" id="tplText"></textarea>
+  <input name="next" value="/dashboard/xabar/?course={{ course.id }}&f={{ key }}">
+</form>
+<form method="post" id="delForm" style="display:none">{% csrf_token %}</form>
+
+{% if jobs %}<div class="card" style="margin-top:16px"><h2>Oxirgi yuborilganlar</h2>
+  {% for j, eff in jobs %}<div class="row"><div><b>{{ j.title }}</b><div class="muted">{{ j.created_at|date:"d.m H:i" }} ({{ j.created_at|timesince }} oldin) · {{ j.get_status_display }} · {{ j.text|truncatechars:70 }}</div>
+      {% if eff %}<div style="margin-top:4px"><span class="muted">Xabardan keyin:</span>
+        {% for label, n, money in eff %}<b>{{ n }}</b> kishi {{ label }}{% if money %} ({{ money }} so'm){% endif %}{% if not forloop.last %} · {% endif %}{% endfor %}
+        <span class="muted">(yuborilgan {{ j.total }} kishidan)</span></div>{% endif %}</div>
+    <div style="white-space:nowrap"><b>{{ j.sent }}/{{ j.total }}</b>{% if j.failed %}<div class="pinkt">{{ j.failed }} yetmadi</div>{% endif %}</div></div>{% endfor %}
+</div>{% endif %}
+
+{{ templates|json_script:"tpls" }}
+<script>
+const TPL = JSON.parse(document.getElementById('tpls').textContent);
+const text = document.getElementById('text');
+let current = null;
+document.querySelectorAll('.tpl').forEach(b => b.onclick = () => {
+  current = TPL.find(t => String(t.id) === b.dataset.id); text.value = current.text;
+  document.querySelectorAll('.tpl').forEach(x => x.classList.toggle('on', x === b));
+  showDel();
+});
+document.querySelectorAll('.ph').forEach(a => a.onclick = e => {
+  e.preventDefault(); const s = text.selectionStart;
+  text.setRangeText(a.dataset.ph, s, text.selectionEnd, 'end'); text.focus();
+});
+function showDel() {
+  let d = document.getElementById('delBtn'); if (d) d.remove();
+  if (!current) return;
+  d = document.createElement('button'); d.type = 'button'; d.id = 'delBtn'; d.className = 'btn'; d.textContent = "Shablonni o'chirish";
+  d.onclick = () => { if (confirm("«" + current.title + "» shabloni o'chirilsinmi?")) {
+    const f = document.getElementById('delForm'); f.action = '/dashboard/xabar/shablon/' + current.id + '/ochirish/'; f.submit(); } };
+  document.getElementById('saveTpl').after(d);
+}
+document.getElementById('saveTpl').onclick = () => {
+  if (!text.value.trim()) return alert('Avval matn yozing');
+  const title = prompt('Shablon nomi:', current ? current.title : ''); if (!title) return;
+  let cat = prompt("Turi: tolov / vazifa / bayram / boshqa", current ? current.category : 'boshqa') || 'boshqa';
+  let id = '';
+  if (current && current.title === title && confirm("«" + title + "» shablonini yangilaymizmi? (Bekor — yangi shablon sifatida saqlanadi)")) id = current.id;
+  document.getElementById('tplId').value = id; document.getElementById('tplTitle').value = title;
+  document.getElementById('tplCat').value = cat.trim(); document.getElementById('tplText').value = text.value;
+  document.getElementById('tplForm').submit();
+};
+</script>
+{% endif %}
+{% endblock %}

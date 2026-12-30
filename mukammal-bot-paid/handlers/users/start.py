@@ -19,7 +19,7 @@ GENERAL_GROUP_ID = "-1003295943458"
 
 
 # ⚠️ DEPRECATED: Eski "📤 Vazifa yuborish" handler - hozir ishlatilmaydi
-# Yangi "📝 Test yuborish" va "📋 Maxsus topshiriq yuborish" task_handlers.py da
+# Yangi "📝 Test yuborish" va "📋 Mock test yuborish" task_handlers.py da
 @dp.message_handler(Text(equals="📤 Vazifa yuborish (DEPRECATED)"))
 async def send_task_deprecated(message: types.Message):
     telegram_id = message.from_user.id

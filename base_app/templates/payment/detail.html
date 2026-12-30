@@ -16,13 +16,16 @@
   .badge-unpaid   { background: #f8d7da; color: #721c24; border-radius: 20px; padding: 4px 14px; font-weight: 600; }
   .payment-row { border-left: 3px solid #43a047; padding: 10px 14px; background: #fff; border-radius: 8px; margin-bottom: 8px; }
 </style>
+{% include "_vz_head.html" %}
 </head>
-<body>
+<body class="vz">
+{% include "_vz_sidebar.html" %}
 
 <nav class="navbar navbar-dark px-3 py-2 mb-4">
   <span class="navbar-brand fw-bold">💳 {{ student.full_name }}</span>
   <a href="/payments/{% if selected_course %}?course_id={{ selected_course.id }}{% endif %}" class="btn btn-outline-light btn-sm">← Ro'yxat</a>
 </nav>
+{% include "_hub_tabs.html" %}
 
 <div class="container" style="max-width:700px">
 
@@ -59,17 +62,23 @@
 
       {% if plan %}
       <div class="row g-3 mb-3">
-        <div class="col-4 text-center">
+        <div class="col-3 text-center">
           <div class="text-muted small mb-1">Jami</div>
           <div class="money text-dark">{{ plan.total_amount|floatformat:0 }}</div>
         </div>
-        <div class="col-4 text-center">
+        <div class="col-3 text-center">
           <div class="text-muted small mb-1">To'langan</div>
           <div class="money text-success">{{ summary.paid|floatformat:0 }}</div>
         </div>
-        <div class="col-4 text-center">
+        <div class="col-3 text-center">
           <div class="text-muted small mb-1">Qolgan</div>
           <div class="money {% if summary.remaining > 0 %}text-danger{% else %}text-success{% endif %}">{{ summary.remaining|floatformat:0 }}</div>
+        </div>
+        <div class="col-3 text-center">
+          <div class="text-muted small mb-1">Muddat</div>
+          <div class="money" style="font-size:.95rem">
+            {% if plan.effective_deadline %}{{ plan.effective_deadline|date:"d.m.Y" }}{% else %}—{% endif %}
+          </div>
         </div>
       </div>
       {% if plan.total_amount > 0 %}
@@ -80,9 +89,10 @@
       {% if plan.note %}
         <div class="text-muted small mb-3">📝 {{ plan.note }}</div>
       {% endif %}
-      <div class="d-flex gap-2">
+      <div class="d-flex gap-2 flex-wrap">
         <button class="btn btn-outline-secondary btn-sm" onclick="openPlanModal()">✏️ Rejani o'zgartirish</button>
         <button class="btn btn-success btn-sm" onclick="openPaymentModal()">+ To'lov qo'shish</button>
+        <button class="btn btn-outline-warning btn-sm" onclick="openExtendModal()">⏳ Muddatni uzaytirish</button>
       </div>
       {% else %}
       <div class="text-muted mb-3">To'lov rejasi kiritilmagan.</div>
@@ -99,7 +109,9 @@
       {% for p in summary.payments %}
       <div class="payment-row d-flex justify-content-between align-items-center">
         <div>
-          <div class="fw-semibold">{{ p.amount|floatformat:0 }} so'm</div>
+          <div class="fw-semibold">{{ p.amount|floatformat:0 }} so'm
+            {% if p.method != 'manual' %}<span class="badge bg-info-subtle text-info-emphasis">{{ p.get_method_display }}</span>{% endif %}
+          </div>
           <div class="text-muted small">{{ p.paid_at|date:"d.m.Y" }}{% if p.note %} · {{ p.note }}{% endif %}</div>
           {% if p.entered_by %}
             <div class="text-muted" style="font-size:.75rem">Kiritdi: {{ p.entered_by.get_full_name|default:p.entered_by.username }}</div>
@@ -172,6 +184,29 @@
   </div>
 </div>
 
+<!-- Extend deadline modal -->
+<div class="modal fade" id="extendModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-0 shadow">
+      <div class="modal-header border-0">
+        <h5 class="modal-title fw-bold">⏳ Muddatni uzaytirish</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <p class="text-muted small">Student to'lovsiz ham shu sanagacha guruh/kanalda qoladi (grace period).</p>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Yangi muddat sanasi</label>
+          <input type="date" id="extendDate" class="form-control" value="{{ plan.extended_until|date:'Y-m-d' }}">
+        </div>
+      </div>
+      <div class="modal-footer border-0">
+        <button type="button" class="btn btn-light" data-bs-dismiss="modal">Bekor</button>
+        <button type="button" class="btn btn-warning" onclick="saveExtend()">Saqlash</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
 <script>
 const CSRF = '{{ csrf_token }}';
@@ -180,15 +215,36 @@ const COURSE_ID = {{ selected_course.id }};
 let PLAN_ID = {% if plan %}{{ plan.id }}{% else %}null{% endif %};
 let planModal, paymentModal;
 
+let extendModal;
+
 document.addEventListener('DOMContentLoaded', () => {
   planModal = new bootstrap.Modal(document.getElementById('planModal'));
   paymentModal = new bootstrap.Modal(document.getElementById('paymentModal'));
+  extendModal = new bootstrap.Modal(document.getElementById('extendModal'));
 });
 
 function openPlanModal() { planModal.show(); }
 function openPaymentModal() {
   if (!PLAN_ID) { openPlanModal(); return; }
   paymentModal.show();
+}
+function openExtendModal() {
+  if (!PLAN_ID) return;
+  extendModal.show();
+}
+
+async function saveExtend() {
+  const extended_until = document.getElementById('extendDate').value;
+  if (!extended_until) { alert("Sanani kiriting"); return; }
+
+  const res = await fetch(`/payments/extend-deadline/${PLAN_ID}/`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF },
+    body: JSON.stringify({ extended_until }),
+  });
+  const data = await res.json();
+  if (data.ok) { location.reload(); }
+  else { alert('Xatolik'); }
 }
 
 async function savePlan() {
@@ -219,8 +275,17 @@ async function savePayment() {
     body: JSON.stringify({ amount, paid_at, note }),
   });
   const data = await res.json();
-  if (data.ok) { location.reload(); }
-  else { alert('Xatolik'); }
+  if (data.ok) { location.reload(); return; }
+  if (data.overpay && confirm('⚠️ ' + data.error + "\n\nBaribir ortiqcha to'lov sifatida qo'shilsinmi?")) {
+    const r2 = await fetch(`/payments/add/${PLAN_ID}/`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': CSRF },
+      body: JSON.stringify({ amount, paid_at, note, force: true }),
+    });
+    if ((await r2.json()).ok) location.reload();
+    return;
+  }
+  alert(data.error || 'Xatolik');
 }
 
 async function deletePayment(paymentId, btn) {
@@ -234,5 +299,7 @@ async function deletePayment(paymentId, btn) {
   else { btn.disabled = false; alert('Xatolik'); }
 }
 </script>
+{% include "tg_panel/_webapp.html" %}
+{% include "_vz_end.html" %}
 </body>
 </html>

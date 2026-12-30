@@ -1,0 +1,9 @@
+{% if hub_tabs %}
+<div class="container-fluid px-3 mb-3" style="max-width:1200px">
+  <div class="d-flex flex-wrap gap-1 p-1 bg-white rounded shadow-sm">
+    {% for t in hub_tabs %}
+    <a href="{{ t.url }}" class="btn btn-sm {% if t.active %}btn-primary{% else %}btn-light{% endif %}"><i class="bi bi-{{ t.icon }}"></i> {{ t.label }}</a>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}

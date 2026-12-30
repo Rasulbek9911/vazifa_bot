@@ -1,0 +1,22 @@
+[Unit]
+Description=Kitob Savdo Boti (Aiogram)
+After=network.target
+
+[Service]
+WorkingDirectory=/var/www/vazifa_bot/kitob-bot
+
+ExecStart=/var/www/vazifa_bot/venv/bin/python3 app.py
+
+User=root
+Group=root
+
+Environment="PATH=/var/www/vazifa_bot/venv/bin"
+
+Restart=always
+RestartSec=5
+
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

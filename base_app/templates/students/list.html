@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Talabalar</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.css" rel="stylesheet">
+<style>
+  body { background: #f0f2f5; font-family: 'Segoe UI', sans-serif; }
+  .navbar { background: #1a237e; }
+  .filters { background: #fff; border-radius: 12px; padding: 12px; box-shadow: 0 1px 4px rgba(0,0,0,.06); }
+  .chip { display: inline-block; border: 1px solid #d0d4e4; border-radius: 20px; padding: 4px 12px;
+          font-size: .85rem; color: #333; text-decoration: none; background: #fff; margin: 2px; white-space: nowrap; }
+  .chip.active { background: #1a237e; color: #fff; border-color: #1a237e; }
+  .chip .cnt { opacity: .7; margin-left: 4px; }
+  .st-row { display: block; background: #fff; border-radius: 12px; padding: 12px 14px; margin-bottom: 8px;
+            box-shadow: 0 1px 4px rgba(0,0,0,.06); color: inherit; text-decoration: none; }
+  .st-row:hover { box-shadow: 0 3px 10px rgba(0,0,0,.1); color: inherit; }
+  .st-row.has-unread { border-left: 4px solid #e53935; }
+  .st-name { font-weight: 600; }
+  .st-meta { font-size: .8rem; color: #777; }
+  .badge-unread { background: #e53935; }
+  .ms { font-size: .78rem; border-radius: 10px; padding: 2px 8px; background: #f1f3f9; white-space: nowrap; }
+</style>
+{% include "_vz_head.html" %}
+</head>
+<body class="vz">
+{% include "_vz_sidebar.html" %}
+
+<nav class="navbar navbar-dark px-3 py-2 mb-3">
+  <span class="navbar-brand fw-bold"><i class="bi bi-people-fill me-2"></i>Talabalar</span>
+  <div class="d-flex gap-2 align-items-center">
+    {% if panel_role != 'teacher' %}<a href="/lidlar/" class="btn btn-info btn-sm fw-semibold"><i class="bi bi-person-plus-fill"></i> Lidlar</a>{% endif %}
+    {% if panel_role != 'teacher' %}<a href="/guruhlar/" class="btn btn-secondary btn-sm fw-semibold"><i class="bi bi-broadcast"></i> Guruhlar</a>
+    <a href="/kitoblar/" class="btn btn-success btn-sm fw-semibold"><i class="bi bi-book-fill"></i> Kitoblar</a>{% endif %}
+    <a href="/vazifalar/" class="btn btn-warning btn-sm fw-semibold"><i class="bi bi-mortarboard-fill"></i> Vazifalar</a>
+    {% if is_super %}
+      <a href="/dashboard/" class="btn btn-outline-light btn-sm tg-hide"><i class="bi bi-grid"></i></a>
+    {% else %}
+      <a href="/followup/" class="btn btn-outline-light btn-sm tg-hide"><i class="bi bi-telephone"></i> Followup</a>
+    {% endif %}
+  </div>
+</nav>
+{% include "_hub_tabs.html" %}
+
+<div class="container" style="max-width:960px">
+
+  <form method="get" class="filters mb-3">
+    <div class="row g-2">
+      <div class="col-12 col-md-5">
+        <input name="q" value="{{ q }}" class="form-control" placeholder="🔍 Ism, telefon yoki Telegram ID">
+      </div>
+      {% if courses|length > 1 %}
+      <div class="col-6 col-md-3">
+        <select name="course" class="form-select" onchange="this.form.submit()">
+          <option value="">Barcha kurslar</option>
+          {% for c in courses %}<option value="{{ c.id }}" {% if course_id == c.id|stringformat:"s" %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
+        </select>
+      </div>
+      {% endif %}
+      <div class="col-6 col-md-2">
+        <select name="group" class="form-select" onchange="this.form.submit()">
+          <option value="">Barcha guruhlar</option>
+          {% for g in groups %}<option value="{{ g.id }}" {% if group_id == g.id|stringformat:"s" %}selected{% endif %}>{{ g.name }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-12 col-md-2 d-grid">
+        <button class="btn btn-primary">Qidirish</button>
+        <a href="/talabalar/?reset=1" class="btn btn-link btn-sm text-decoration-none">✖ Tozalash</a>
+      </div>
+    </div>
+    {% if state %}<input type="hidden" name="state" value="{{ state }}">{% endif %}
+    {% if pay %}<input type="hidden" name="pay" value="{{ pay }}">{% endif %}
+    {% if call %}<input type="hidden" name="call" value="{{ call }}">{% endif %}
+    {% if unread %}<input type="hidden" name="unread" value="1">{% endif %}
+    {% if blocked %}<input type="hidden" name="blocked" value="1">{% endif %}
+    {% if stage %}<input type="hidden" name="stage" value="{{ stage }}">{% endif %}
+    <input type="hidden" name="active" value="{% if only_active %}1{% else %}0{% endif %}">
+
+    <div class="mt-2">
+      <a class="chip {% if unread %}active{% endif %}"
+         href="?{% if unread %}{{ qs_without.unread }}{% else %}{{ qs_without.unread }}&unread=1{% endif %}">
+        💬 Javob kutayotganlar<span class="cnt">{{ unread_total }}</span></a>
+      <a class="chip {% if blocked %}active{% endif %}"
+         href="?{% if blocked %}{{ qs_without.blocked }}{% else %}{{ qs_without.blocked }}&blocked=1{% endif %}">
+        🚫 Botni bloklagan</a>
+      <a class="chip {% if only_active %}active{% endif %}"
+         href="?{{ qs_without.active }}&active={% if only_active %}0{% else %}1{% endif %}">
+        ✅ Faqat faol kurslar</a>
+    </div>
+    <div class="mt-1">
+      <span class="small text-muted me-1">Bosqich:</span>
+      {% for key, label, cnt in stage_chips %}
+        <a class="chip {% if stage == key %}active{% endif %}"
+           href="?{% if stage == key %}{{ qs_without.stage }}{% else %}{{ qs_without.stage }}&stage={{ key }}{% endif %}">{{ label }}<span class="cnt">{{ cnt }}</span></a>
+      {% endfor %}
+    </div>
+    <div class="mt-1">
+      <span class="small text-muted me-1">Guruh/kanal:</span>
+      {% for key, label, cnt in state_chips %}
+        <a class="chip {% if state == key %}active{% endif %}"
+           href="?{% if state == key %}{{ qs_without.state }}{% else %}{{ qs_without.state }}&state={{ key }}{% endif %}">
+          {{ label }}<span class="cnt">{{ cnt }}</span></a>
+      {% endfor %}
+    </div>
+    <div class="mt-1">
+      <span class="small text-muted me-1">To'lov:</span>
+      {% for key, label in pay_filters.items %}
+        <a class="chip {% if pay == key %}active{% endif %}"
+           href="?{% if pay == key %}{{ qs_without.pay }}{% else %}{{ qs_without.pay }}&pay={{ key }}{% endif %}">{{ label }}</a>
+      {% endfor %}
+    </div>
+    <div class="mt-1">
+      <span class="small text-muted me-1">Qo'ng'iroq:</span>
+      {% for key, label in call_filters.items %}
+        <a class="chip {% if call == key %}active{% endif %}"
+           href="?{% if call == key %}{{ qs_without.call }}{% else %}{{ qs_without.call }}&call={{ key }}{% endif %}">{{ label }}</a>
+      {% endfor %}
+    </div>
+  </form>
+
+  <div class="small text-muted mb-2">Topildi: <b>{{ page.paginator.count }}</b></div>
+
+  {% for s in page %}
+  <a href="/talabalar/{{ s.id }}/" class="st-row {% if s.unread_count %}has-unread{% endif %}">
+    <div class="d-flex justify-content-between align-items-start gap-2">
+      <div>
+        <div class="st-name">
+          {{ s.full_name }}
+          {% if s.unread_count %}<span class="badge badge-unread ms-1">{{ s.unread_count }}</span>{% endif %}
+          {% if s.bot_blocked_at %}<span class="badge bg-dark ms-1">🚫 bloklagan</span>{% endif %}
+        </div>
+        <div class="st-meta">
+          {% if s.phone %}📞 {{ s.phone }}{% if s.phone2 %} / {{ s.phone2 }}{% endif %} · {% endif %}🆔 {{ s.telegram_id }}
+          {% for g in s.groups.all %}{% if g.course_id %} · 👥 {{ g.name }}{% endif %}{% endfor %}
+        </div>
+      </div>
+      <div class="text-end">
+        {% if s.has_plan %}
+          <div class="small fw-semibold {% if s.paid_total >= s.plan_total and s.plan_total %}text-success{% elif s.paid_total|add:s.paid_total >= s.plan_total %}text-primary{% else %}text-warning{% endif %}">
+            {{ s.paid_total|floatformat:"0g" }} / {{ s.plan_total|floatformat:"0g" }}
+          </div>
+        {% else %}
+          <div class="small text-muted">rejasiz</div>
+        {% endif %}
+        {% if s.has_call %}
+          <div class="st-meta">📞 {{ s.last_call_at|date:"d.m H:i" }}{% if s.last_call_result == 'not_answered' %} ❌{% elif s.last_call_result == 'answered' %} ✅{% endif %}</div>
+        {% else %}
+          <div class="st-meta text-danger">☎️ qilinmagan</div>
+        {% endif %}
+        {% if s.plan_total %}
+          {% if s.paid_total > s.plan_total %}<div class="st-meta text-danger fw-semibold">⚠️ ortiqcha to'lov</div>
+          {% elif s.paid_total >= s.plan_total %}<div class="st-meta text-success">✅ to'liq</div>
+          {% elif s.paid_total|add:s.paid_total >= s.plan_total %}<div class="st-meta text-primary">50% va undan ko'p</div>
+          {% else %}<div class="st-meta text-warning">50% dan kam</div>{% endif %}
+        {% endif %}
+        {% if s.last_in_at %}<div class="st-meta">💬 {{ s.last_in_at|date:"d.m H:i" }}</div>{% endif %}
+      </div>
+    </div>
+    {% if s.membership_states %}
+    <div class="mt-1">
+      {% for course_name, st in s.membership_states %}
+        <span class="ms">{% if courses|length > 1 %}{{ course_name }}: {% endif %}{% if st == 'full' %}🟢 To'liq{% elif st == 'partial' %}🟡 Chala{% else %}🔴 Qo'shilmagan{% endif %}</span>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </a>
+  {% empty %}
+  <div class="text-muted text-center py-5">
+    {% if not groups and not is_super %}Sizga hali guruh biriktirilmagan.{% else %}Talaba topilmadi.{% endif %}
+  </div>
+  {% endfor %}
+
+  {% if page.has_other_pages %}
+  <nav class="my-3">
+    <ul class="pagination pagination-sm justify-content-center">
+      {% if page.has_previous %}
+        <li class="page-item"><a class="page-link" href="?{{ qs_no_page }}&page={{ page.previous_page_number }}">‹</a></li>
+      {% endif %}
+      <li class="page-item disabled"><span class="page-link">{{ page.number }} / {{ page.paginator.num_pages }}</span></li>
+      {% if page.has_next %}
+        <li class="page-item"><a class="page-link" href="?{{ qs_no_page }}&page={{ page.next_page_number }}">›</a></li>
+      {% endif %}
+    </ul>
+  </nav>
+  {% endif %}
+</div>
+
+{% include "tg_panel/_webapp.html" %}
+{% include "_vz_end.html" %}
+</body>
+</html>

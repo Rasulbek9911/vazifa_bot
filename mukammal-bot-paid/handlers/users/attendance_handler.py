@@ -14,10 +14,23 @@ from loader import dp, bot
 from states.attendance_state import AttendanceSessionState, AttendanceMarkState
 from utils.safe_send_message import safe_send_message
 from utils.course_guard import course_guard_message
+from utils.permissions import is_any_admin
 
 logger = logging.getLogger(__name__)
 
 TZ = pytz.timezone("Asia/Tashkent")
+
+# Backend so'rovlari uchun timeout — aks holda server sekinlashганда (davomat
+# navbati paytida) handler cheksiz kutib "bot qotib qoldi" ko'rinardi.
+HTTP_TIMEOUT = aiohttp.ClientTimeout(total=12)
+
+
+def _is_menu_button(text) -> bool:
+    """Kod/muddat kutilayotganda reply-klaviatura tugmasi bosilsa, uni kod deb
+    qabul qilmaslik kerak. Davomat kodi raqamli; menyu tugmalari esa emoji bilan
+    boshlanadi. Shu sababli emoji bilan boshlangan matn = menyu tugmasi."""
+    t = (text or "").strip()
+    return bool(t) and not t[0].isascii()
 
 
 # ─── Admin: sessiya ochish ────────────────────────────────────────────────────
@@ -38,8 +51,10 @@ async def _open_attendance_session(chat_id: int):
     await dp.current_state(chat=chat_id, user=chat_id).set_state(AttendanceSessionState.waiting_for_code)
 
 
-@dp.message_handler(lambda m: m.text == "📅 Davomat sessiyasi" and str(m.from_user.id) in ADMINS)
+@dp.message_handler(lambda m: m.text == "📅 Davomat sessiyasi")
 async def attendance_session_start(message: types.Message):
+    if not await is_any_admin(message.from_user.id):
+        return
     await _open_attendance_session(message.chat.id)
 
 
@@ -48,6 +63,15 @@ async def attendance_session_code(message: types.Message, state: FSMContext):
     if message.text == "❌ Bekor qilish":
         await state.finish()
         await message.answer("Bekor qilindi.")
+        return
+
+    # Menyu tugmasi bosilgan bo'lsa — kod deb qabul qilmaymiz
+    if _is_menu_button(message.text):
+        await state.finish()
+        if message.text.strip() == "📅 Davomat sessiyasi":
+            await _open_attendance_session(message.chat.id)
+        else:
+            await message.answer("❌ Bekor qilindi. Tanlagan tugmangizni qayta bosing.")
         return
 
     code = message.text.strip()
@@ -70,6 +94,12 @@ async def attendance_session_duration(message: types.Message, state: FSMContext)
     if message.text == "❌ Bekor qilish":
         await state.finish()
         await message.answer("Bekor qilindi.")
+        return
+
+    # Menyu tugmasi bosilgan bo'lsa — muddat deb qabul qilmaymiz
+    if _is_menu_button(message.text):
+        await state.finish()
+        await message.answer("❌ Bekor qilindi. Tanlagan tugmangizni qayta bosing.")
         return
 
     text = message.text.strip().lower().replace(",", ".")
@@ -106,27 +136,31 @@ async def attendance_session_duration(message: types.Message, state: FSMContext)
     expires_at = now_local + timedelta(hours=hours)
     expires_at_iso = expires_at.isoformat()
 
-    async with aiohttp.ClientSession() as session:
-        async with session.post(
-            f"{API_BASE_URL}/attendance/session/",
-            json={
-                "code": code,
-                "expires_at": expires_at_iso,
-                "created_by": str(message.from_user.id),
-            },
-        ) as resp:
-            if resp.status == 201:
-                await message.answer(
-                    f"✅ Davomat sessiyasi ochildi!\n\n"
-                    f"🔑 Kod: <b>{code}</b>\n"
-                    f"⏱ Tugaydi: <b>{expires_at.strftime('%d.%m.%Y %H:%M')}</b> ({label})",
-                    parse_mode="HTML",
-                )
-                logger.info(f"Admin {message.from_user.id} sessiya ochdi: kod={code}, {label}")
-            else:
-                body = await resp.text()
-                logger.error(f"Sessiya ochishda xatolik: status={resp.status}, body={body[:200]}")
-                await message.answer("❌ Sessiya ochishda xatolik yuz berdi. Qayta urinib ko'ring.")
+    try:
+        async with aiohttp.ClientSession(timeout=HTTP_TIMEOUT) as session:
+            async with session.post(
+                f"{API_BASE_URL}/attendance/session/",
+                json={
+                    "code": code,
+                    "expires_at": expires_at_iso,
+                    "created_by": str(message.from_user.id),
+                },
+            ) as resp:
+                if resp.status == 201:
+                    await message.answer(
+                        f"✅ Davomat sessiyasi ochildi!\n\n"
+                        f"🔑 Kod: <b>{code}</b>\n"
+                        f"⏱ Tugaydi: <b>{expires_at.strftime('%d.%m.%Y %H:%M')}</b> ({label})",
+                        parse_mode="HTML",
+                    )
+                    logger.info(f"Admin {message.from_user.id} sessiya ochdi: kod={code}, {label}")
+                else:
+                    body = await resp.text()
+                    logger.error(f"Sessiya ochishda xatolik: status={resp.status}, body={body[:200]}")
+                    await message.answer("❌ Sessiya ochishda xatolik yuz berdi. Qayta urinib ko'ring.")
+    except Exception as e:
+        logger.error(f"Sessiya ochish so'rovida xatolik: {e}")
+        await message.answer("⚠️ Server bilan bog'lanishda xatolik. Qayta urinib ko'ring.")
 
     await state.finish()
 
@@ -150,24 +184,43 @@ async def attendance_mark_code(message: types.Message, state: FSMContext):
         await message.answer("Bekor qilindi.")
         return
 
+    # Menyu tugmasi bosilgan bo'lsa — uni kod sifatida yubormaymiz (aks holda
+    # "Kod noto'g'ri" degan soxta xato chiqardi va menyu bosilishi "yutilardi").
+    if _is_menu_button(message.text):
+        await state.finish()
+        if message.text.strip() == "🗓 Davomat":
+            await attendance_mark_start(message)  # qaytadan kod so'raymiz
+        else:
+            await message.answer("❌ Davomat bekor qilindi. Tanlagan tugmangizni qayta bosing.")
+        return
+
     code = message.text.strip()
     telegram_id = str(message.from_user.id)
 
-    async with aiohttp.ClientSession() as session:
-        async with session.post(
-            f"{API_BASE_URL}/attendance/mark/",
-            json={"telegram_id": telegram_id, "code": code},
-        ) as resp:
-            if resp.status == 201:
-                data = await resp.json()
-                await message.answer(
-                    f"✅ Davomat qo'yildi!\n📅 Sana: {data.get('session_date', '')}"
-                )
-            elif resp.status == 409:
-                await message.answer("ℹ️ Siz bugungi darsda allaqachon davomat qo'ygansiz.")
-            elif resp.status == 404:
-                await message.answer("❌ Siz ro'yxatdan o'tmagansiz.")
-            else:
-                await message.answer("❌ Kod noto'g'ri yoki muddati tugagan.")
+    try:
+        async with aiohttp.ClientSession(timeout=HTTP_TIMEOUT) as session:
+            async with session.post(
+                f"{API_BASE_URL}/attendance/mark/",
+                json={"telegram_id": telegram_id, "code": code},
+            ) as resp:
+                if resp.status == 201:
+                    data = await resp.json()
+                    await message.answer(
+                        f"✅ Davomat qo'yildi!\n📅 Sana: {data.get('session_date', '')}"
+                    )
+                elif resp.status == 409:
+                    await message.answer("ℹ️ Siz bugungi darsda allaqachon davomat qo'ygansiz.")
+                elif resp.status == 404:
+                    await message.answer("❌ Siz ro'yxatdan o'tmagansiz.")
+                elif resp.status == 400:
+                    await message.answer("❌ Kod noto'g'ri yoki muddati tugagan.")
+                else:
+                    # 5xx va boshqa kutilmagan javoblar — kod noto'g'ri EMAS,
+                    # server bandligi. Aks holda to'g'ri kod ham "noto'g'ri" ko'rinardi.
+                    logger.error(f"attendance/mark kutilmagan status={resp.status} tg={telegram_id} code={code!r}")
+                    await message.answer("⚠️ Server band, bir ozdan so'ng qayta urinib ko'ring.")
+    except Exception as e:
+        logger.error(f"attendance/mark so'rovida xatolik: {e} (tg={telegram_id})")
+        await message.answer("⚠️ Server bilan bog'lanishda xatolik. Bir ozdan so'ng qayta urinib ko'ring.")
 
     await state.finish()

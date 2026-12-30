@@ -215,7 +215,7 @@ class StudentResultsView(APIView):
             # Vazifa ma'lumotlarini qo'shish
             task_info = {
                 "task_type": task.task_type,
-                "task_type_display": "📝 Test" if task.task_type == "test" else "📋 Maxsus topshiriq",
+                "task_type_display": "📝 Test" if task.task_type == "test" else "📋 Mock test",
                 "grade": task.grade if task.grade else 0,
                 "submitted_at": task.submitted_at.isoformat() if task.submitted_at else None
             }
@@ -279,15 +279,28 @@ class TopicsListView(APIView):
             
             # ✨ YANGI: Student barcha guruhlarini olish (group + groups)
             all_groups = student.get_all_groups()
-            
-            # Barcha course ID larni yig'ish
+
+            # Barcha course ID larni yig'ish, va har bir kurs uchun guruh(lar)ning
+            # created_at cutoff'ini aniqlaymiz (yangi guruh eski mavzularni ko'rmasin)
             course_ids = set()
+            course_cutoff = {}  # course_id -> datetime cutoff (None = cheklovsiz)
             for grp in all_groups:
                 if grp.course:
                     course_ids.add(grp.course.id)
-            
+                    if grp.course.id not in course_cutoff:
+                        course_cutoff[grp.course.id] = grp.created_at
+                    elif grp.created_at is None or (
+                        course_cutoff[grp.course.id] is not None
+                        and grp.created_at < course_cutoff[grp.course.id]
+                    ):
+                        course_cutoff[grp.course.id] = grp.created_at
+
             # Active topiclarni filter qilish (faqat faol kurslar)
-            topics = Topic.objects.filter(is_active=True, course_id__in=course_ids, course__is_active=True).order_by('id')
+            topics_qs = Topic.objects.filter(is_active=True, course_id__in=course_ids, course__is_active=True).order_by('id')
+            topics = [
+                t for t in topics_qs
+                if course_cutoff.get(t.course_id) is None or t.created_at >= course_cutoff[t.course_id]
+            ]
         else:
             course_id = request.query_params.get('course_id')
             show_all = request.query_params.get('all')  # admin: barcha topiclar (inactive ham)
@@ -522,16 +535,22 @@ class WeeklyReportPDFView(APIView):
         # Guruhning course yoki course_type'iga mos mavzularni olamiz
         group_course = getattr(group, "course", None)
         if group_course:
+            # Guruh yaratilishidan OLDINGI mavzular bu guruh uchun hisobga olinmaydi
+            # (yangi qo'shilgan guruh eski mavzular bo'yicha 0 ball bilan ko'rinmasin)
+            topic_filter = dict(is_active=True, course=group.course, course__is_active=True)
+            if group.created_at:
+                topic_filter['created_at__gte'] = group.created_at
+
             if month_mode:
                 # Faqat shu oyda faollashtirilgan (activated_at) mavzular
                 all_topics = Topic.objects.filter(
-                    is_active=True, course=group.course, course__is_active=True,
                     activated_at__year=report_year, activated_at__month=report_month,
+                    **topic_filter,
                 ).order_by('id')
                 topics = list(all_topics)
             else:
                 # Barcha active topiclarni olamiz (id bo'yicha tartibda), oxirgi 10 tasi ko'rsatiladi
-                all_topics = Topic.objects.filter(is_active=True, course=group.course, course__is_active=True).order_by('id')
+                all_topics = Topic.objects.filter(**topic_filter).order_by('id')
                 topics_list = list(all_topics)
                 topics = topics_list[-10:] if len(topics_list) >= 10 else topics_list
         else:
@@ -965,12 +984,10 @@ class StudentResultsView(APIView):
         results = []
         for topic in all_topics:
             # Ushbu mavzudan studentning vazifasini qidirish
-            try:
-                task = Task.objects.get(student=student, topic=topic)
-                grade = task.grade if task.grade is not None else 0
-            except Task.DoesNotExist:
-                # Agar student bu mavzuda topshirmagan bo'lsa
-                grade = 0
+            # (bir mavzuga ham test, ham mock test yuborilgan bo'lishi mumkin —
+            # shu holatda eng yuqori bahoni ko'rsatamiz)
+            task = Task.objects.filter(student=student, topic=topic).order_by('-grade').first()
+            grade = task.grade if task and task.grade is not None else 0
             
             results.append({
                 "topic_id": topic.id,
@@ -996,8 +1013,285 @@ class CoursesListView(APIView):
             courses = Course.objects.all().order_by('id')
         else:
             courses = Course.objects.filter(is_active=True).order_by('id')
-        data = [{"id": c.id, "name": c.name} for c in courses]
+        data = [{"id": c.id, "name": c.name, "code": c.code} for c in courses]
         return Response(data)
+
+
+class StudentCourseMembershipView(APIView):
+    """
+    Tashqi (pullik test) bot uchun: berilgan telegram_id shu kursning Telegram
+    guruhi/kanalida hozir a'zomi — shunga qarab tashqi bot testni tekin qiladi.
+
+    Student.groups (M2M) ro'yxatdan o'tishda to'ldiriladi va foydalanuvchi
+    guruhdan chiqib ketgandan keyin ham saqlanib qoladi (hech qayerda
+    olib tashlanmaydi) — shu sabab u yolg'iz ishonchli manba bo'la olmaydi.
+    getChatMember orqali Telegramdan jonli tekshirish kerak, lekin bu tashqi
+    HTTP chaqiruv ba'zan sekinlashib, tashqi serverni timeout'ga (499)
+    uchratgan (talaba haqiqatda a'zo bo'lsa ham "topilmadi" deb qaytgan).
+
+    Shu sabab javob DOIM DB'dan (tez, millisekundlarda) qaytariladi; jonli
+    tekshiruv esa fon oqimida (background thread, javobni kutmasdan) ishlaydi
+    va agar talaba guruhdan/kanaldan chiqib ketgan bo'lsa, natija
+    ExternalCourseMembershipCache'ga yozib qo'yiladi — shundan keyingi
+    so'rovlar to'g'ri "a'zo emas" javobini oladi (bir necha soniya/daqiqa
+    kechikish bilan, lekin hech qachon timeout bo'lmaydi).
+
+    GET /api/students/<telegram_id>/course-membership/<course_id>/
+    Response: {"is_member": true/false}
+    """
+    permission_classes = [AllowAny]
+
+    LIVE_MEMBER_STATUSES = {'member', 'administrator', 'creator', 'restricted'}
+
+    def get(self, request, telegram_id, course_id):
+        """Event-sourced: CourseMembership real-time yozadi (chat_member handler).
+
+        Hot path'da Telegram getChatMember chaqirilmaydi — DB'dan 1ms javob.
+        Fallback: agar CourseMembership yo'q bo'lsa (bootstrap qilinmagan
+        user), Student.groups + ExternalCourseMembershipCache'ga tayanamiz.
+
+        Oxirgi fallback: DB umuman "a'zo emas" desa (yoki Student yozuvi yo'q),
+        kurs guruhlariga jonli getChatMember bilan tekshiramiz — user bot'ga
+        ro'yxatdan o'tmagan bo'lsa ham guruhda a'zo bo'lsa aniqlanadi.
+        Natija Django cache'da 30 daq saqlanadi (spam so'rovlar uchun)."""
+        import threading
+        from django.db.models import Q
+        from .models import Student, CourseMembership, ExternalCourseMembershipCache
+
+        telegram_id = str(telegram_id)
+        student = Student.objects.filter(telegram_id=telegram_id).only('id').first()
+        if not student:
+            # Student yozuvi umuman yo'q → jonli Telegram tekshiruvi
+            return Response({"is_member": self._live_telegram_check(telegram_id, course_id)})
+
+        # Asosiy: event-sourced tekshiruv (chat_member update natijasi)
+        cm_exists = CourseMembership.objects.filter(
+            student=student, course_id=course_id
+        ).exists()
+        if cm_exists:
+            is_member = CourseMembership.objects.filter(
+                student=student,
+                course_id=course_id,
+                status='active',
+            ).filter(
+                Q(group_joined_at__isnull=False, group_left_at__isnull=True) |
+                Q(channel_joined_at__isnull=False, channel_left_at__isnull=True)
+            ).exists()
+            if is_member:
+                return Response({"is_member": True})
+            # DB "a'zo emas" desa, jonli tekshiruv — user CM'siz guruhga qo'shilgan bo'lishi mumkin
+            return Response({"is_member": self._live_telegram_check(telegram_id, course_id)})
+
+        # Fallback (bootstrap qilinmagan eski userlar uchun): eski logika
+        db_member = student.groups.filter(course_id=course_id).exists()
+        is_member = db_member
+        if db_member:
+            cached = ExternalCourseMembershipCache.objects.filter(
+                student=student, course_id=course_id
+            ).first()
+            if cached and not cached.is_live_member:
+                is_member = False
+            threading.Thread(
+                target=self._live_verify,
+                args=(student.id, course_id),
+                daemon=True,
+            ).start()
+            if is_member:
+                return Response({"is_member": True})
+
+        # DB'da yo'q → jonli Telegram tekshiruvi
+        return Response({"is_member": self._live_telegram_check(telegram_id, course_id)})
+
+    @classmethod
+    def _live_telegram_check(cls, telegram_id: str, course_id) -> bool:
+        """Kurs guruhlari va kanaliga getChatMember chaqirib, user a'zomi aniqlaydi.
+
+        Natija Django cache'da 30 daq saqlanadi. Har chaqiruv Telegram'ga bir necha
+        so'rov jo'natishi mumkin — hech qaysi guruhda a'zo bo'lmasa 16 guruh × ~200ms
+        = 3-4 sekund. Birinchi 'member/administrator/creator' topilganda darhol True
+        qaytadi. Cache negative javobni ham saqlaydi (5 daq) — DDoS'dan himoya.
+        """
+        from django.core.cache import cache
+        from .models import Course, Group
+        from .bot_utils import get_chat_member_status
+
+        cache_key = f"tg_live_member:{course_id}:{telegram_id}"
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return cached == '1'
+
+        chat_ids = list(
+            Group.objects.filter(course_id=course_id, telegram_group_id__isnull=False)
+            .exclude(telegram_group_id='')
+            .values_list('telegram_group_id', flat=True)
+        )
+        course = Course.objects.filter(id=course_id).only('channel_telegram_id').first()
+        if course and course.channel_telegram_id:
+            chat_ids.append(course.channel_telegram_id)
+
+        if not chat_ids:
+            cache.set(cache_key, '0', 300)
+            return False
+
+        # Guruhlarni PARALLEL tekshiramiz (ketma-ket 16 × ~200ms o'rniga ~1 so'rov vaqti),
+        # qisqa timeout bilan — worker uzoq band bo'lib qolmasin.
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        chat_ids = chat_ids[:20]
+        pool = ThreadPoolExecutor(max_workers=min(8, len(chat_ids)))
+        try:
+            futures = [pool.submit(get_chat_member_status, c, telegram_id, 3) for c in chat_ids]
+            try:
+                for fut in as_completed(futures, timeout=6):
+                    try:
+                        tg_status = fut.result()
+                    except Exception:
+                        continue
+                    if tg_status in cls.LIVE_MEMBER_STATUSES:
+                        cache.set(cache_key, '1', 30 * 60)  # 30 daq
+                        return True
+            except Exception:
+                # umumiy 6 s tugadi — natijani keshlamaymiz (qayta urinish mumkin)
+                return False
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+
+        cache.set(cache_key, '0', 5 * 60)  # 5 daq (kelajakda a'zo bo'lishi mumkin)
+        return False
+
+    @classmethod
+    def _live_verify(cls, student_id, course_id):
+        """Fon oqimida ishlaydi — so'rov javobini bloklamaydi. Telegramdan jonli
+        holatni tekshirib, ExternalCourseMembershipCache'ni yangilaydi."""
+        from .models import Student, Course, ExternalCourseMembershipCache
+        from .bot_utils import get_chat_member_status
+
+        try:
+            student = Student.objects.get(id=student_id)
+        except Student.DoesNotExist:
+            return
+
+        chat_ids = list(
+            student.groups.filter(course_id=course_id, telegram_group_id__isnull=False)
+            .exclude(telegram_group_id='')
+            .values_list('telegram_group_id', flat=True)
+        )
+        course = Course.objects.filter(id=course_id).first()
+        if course and course.channel_telegram_id:
+            chat_ids.append(course.channel_telegram_id)
+
+        if not chat_ids:
+            return
+
+        reachable = False
+        is_live_member = False
+        for chat_id in chat_ids:
+            tg_status = get_chat_member_status(chat_id, student.telegram_id)
+            if tg_status is None:
+                continue
+            reachable = True
+            if tg_status in cls.LIVE_MEMBER_STATUSES:
+                is_live_member = True
+                break
+
+        if not reachable:
+            return
+
+        ExternalCourseMembershipCache.objects.update_or_create(
+            student=student, course_id=course_id,
+            defaults={'is_live_member': is_live_member},
+        )
+
+
+class StudentActiveCoursesView(APIView):
+    """
+    matematikapro.uz sayti uchun: telegram_id bo'yicha foydalanuvchi qaysi faol
+    kurslarga a'zo — birgina so'rov bilan qaytariladi.
+
+    GET /api/students/<telegram_id>/active-courses/
+    Response: {
+        "has_access": true,
+        "telegram_id": "123",
+        "courses": [{"id": 1, "code": "attestatsiya", "name": "Attestatsiya"}]
+    }
+
+    Xavfsizlik: X-API-Key header tekshiruvi (VAZIFA_BOT_API_KEY env orqali).
+    A'zolik tekshiruvi StudentCourseMembershipView bilan bir xil mantiqda:
+    DB dan tez javob + fon oqimida jonli Telegram tekshiruvi (kesh yangilanadi).
+    """
+    permission_classes = [AllowAny]
+
+    def get(self, request, telegram_id):
+        """Event-sourced: CourseMembership orqali faol a'zoliklar.
+
+        Hot path'da Telegram API chaqirilmaydi. Bootstrap qilinmagan
+        userlar uchun Student.groups + ExternalCourseMembershipCache
+        fallback ishlatiladi."""
+        import os
+        import threading
+        from django.db.models import Q
+        from .models import Student, Course, CourseMembership, ExternalCourseMembershipCache
+
+        expected_key = os.environ.get('VAZIFA_BOT_API_KEY', '').strip()
+        if expected_key:
+            provided = request.headers.get('X-Api-Key', '').strip()
+            if provided != expected_key:
+                return Response({"detail": "Unauthorized"}, status=status.HTTP_401_UNAUTHORIZED)
+
+        telegram_id = str(telegram_id)
+        student = Student.objects.filter(telegram_id=telegram_id).only('id').first()
+        if not student:
+            return Response({"has_access": False, "telegram_id": telegram_id, "courses": []})
+
+        # 1) Event-sourced: faol CourseMembership'lar
+        cm_course_ids = list(
+            CourseMembership.objects.filter(
+                student=student, status='active', course__is_active=True,
+            ).filter(
+                Q(group_joined_at__isnull=False, group_left_at__isnull=True) |
+                Q(channel_joined_at__isnull=False, channel_left_at__isnull=True)
+            ).values_list('course_id', flat=True)
+        )
+
+        # 2) Bootstrap qilinmagan userlar uchun eski logika (fallback)
+        cm_all_course_ids = set(
+            CourseMembership.objects.filter(student=student)
+            .values_list('course_id', flat=True)
+        )
+        legacy_courses = list(
+            Course.objects.filter(
+                is_active=True,
+                groups__enrolled_students=student,
+            ).exclude(id__in=cm_all_course_ids).distinct()
+            .values('id', 'code', 'name')
+        )
+        if legacy_courses:
+            legacy_ids = [c['id'] for c in legacy_courses]
+            stale_ids = set(
+                ExternalCourseMembershipCache.objects.filter(
+                    student=student, course_id__in=legacy_ids, is_live_member=False,
+                ).values_list('course_id', flat=True)
+            )
+            for c in legacy_courses:
+                if c['id'] not in stale_ids:
+                    cm_course_ids.append(c['id'])
+                threading.Thread(
+                    target=StudentCourseMembershipView._live_verify,
+                    args=(student.id, c['id']),
+                    daemon=True,
+                ).start()
+
+        if not cm_course_ids:
+            return Response({"has_access": False, "telegram_id": telegram_id, "courses": []})
+
+        courses = list(
+            Course.objects.filter(id__in=cm_course_ids, is_active=True)
+            .values('id', 'code', 'name')
+        )
+        return Response({
+            "has_access": bool(courses),
+            "telegram_id": telegram_id,
+            "courses": courses,
+        })
 
 
 class CourseTopicsView(APIView):
@@ -1549,12 +1843,12 @@ class AttendanceMarkView(APIView):
             return Response({"error": "telegram_id va code majburiy"}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
-            student = Student.objects.get(telegram_id=telegram_id)
+            student = Student.objects.only("id").get(telegram_id=telegram_id)
         except Student.DoesNotExist:
             return Response({"error": "Talaba topilmadi"}, status=status.HTTP_404_NOT_FOUND)
 
         # Aktiv va muddati o'tmagan sessiyani topish
-        session = AttendanceSession.objects.filter(
+        session = AttendanceSession.objects.only("id", "created_at").filter(
             code=code,
             is_active=True,
             expires_at__gt=timezone.now(),
@@ -1563,11 +1857,15 @@ class AttendanceMarkView(APIView):
         if not session:
             return Response({"error": "Kod noto'g'ri yoki muddati tugagan"}, status=status.HTTP_400_BAD_REQUEST)
 
-        # Takroriy tasdiq tekshiruvi
-        if Attendance.objects.filter(student=student, session=session).exists():
+        # Takroriy tasdiq + poyga-xavfsiz: ko'p talaba bir vaqtda (yoki bitta
+        # talaba tez ikki marta) yuborganda exists()+create() poygasi
+        # unique_together(student, session) bo'yicha IntegrityError (500) berardi,
+        # bu bot tomonida "Kod noto'g'ri" bo'lib ko'rinardi. get_or_create atomik —
+        # ikkinchi so'rov 500 emas, 409 oladi.
+        attendance, created = Attendance.objects.get_or_create(student=student, session=session)
+        if not created:
             return Response({"error": "already_marked"}, status=status.HTTP_409_CONFLICT)
 
-        Attendance.objects.create(student=student, session=session)
         return Response({"ok": True, "session_date": session.created_at.strftime("%d.%m.%Y")}, status=status.HTTP_201_CREATED)
 
 

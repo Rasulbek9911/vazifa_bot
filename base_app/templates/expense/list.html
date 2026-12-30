@@ -23,8 +23,10 @@
   .cat-badge { display: inline-block; background: #e8eaf6; color: #1a237e; border-radius: 20px;
                padding: 3px 12px; font-size: .78rem; font-weight: 600; }
 </style>
+{% include "_vz_head.html" %}
 </head>
-<body>
+<body class="vz">
+{% include "_vz_sidebar.html" %}
 
 <nav class="navbar navbar-dark px-3 py-2 mb-4">
   <span class="navbar-brand fw-bold">🧾 Xarajatlar</span>
@@ -36,6 +38,7 @@
     </button>
   </div>
 </nav>
+{% include "_hub_tabs.html" %}
 
 <div class="container-fluid px-4">
 
@@ -70,6 +73,20 @@
     </div>
   </div>
 
+  <!-- Kurs bo'yicha (o'tgan kurslar aralashmasin) -->
+  <div class="mb-4">
+    <div class="fw-semibold small text-muted mb-2">Kurs bo'yicha (jami, bosib filtrlang)</div>
+    <div class="d-flex flex-wrap gap-2">
+      <a href="?course=" class="cat-badge text-decoration-none" style="{% if not selected_course %}background:#1a237e;color:#fff;{% endif %}">Barchasi</a>
+      {% for c in course_totals %}
+        <a href="?course={{ c.id }}" class="cat-badge text-decoration-none"
+           style="{% if selected_course == c.id|stringformat:'s' %}background:#1a237e;color:#fff;{% else %}background:#e0f2f1;color:#00695c;{% endif %}">
+          {{ c.name }}: {{ c.total|floatformat:0 }}
+        </a>
+      {% endfor %}
+    </div>
+  </div>
+
   <!-- Kategoriya bo'yicha taqsimot (joriy oy) -->
   {% if category_totals %}
   <div class="mb-4">
@@ -80,6 +97,24 @@
            class="cat-badge text-decoration-none"
            style="{% if selected_category == c.code|stringformat:'s' %}background:#1a237e;color:#fff;{% endif %}">
           {{ c.label }}: {{ c.total|floatformat:0 }}
+        </a>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- Xodimlar bo'yicha oylik taqsimot (joriy oy) -->
+  {% if employee_totals %}
+  <div class="mb-4">
+    <div class="fw-semibold small text-muted mb-2">
+      Joriy oy — xodimlar oyligi (jami: {{ employee_month_total|floatformat:0 }} so'm)
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+      {% for e in employee_totals %}
+        <a href="?{% if selected_employee == e.code|stringformat:'s' %}{{ employee_links.all }}{% else %}{{ e.qs }}{% endif %}"
+           class="cat-badge text-decoration-none"
+           style="{% if selected_employee == e.code|stringformat:'s' %}background:#1a237e;color:#fff;{% else %}background:#fff3e0;color:#e65100;{% endif %}">
+          👤 {{ e.label }}: {{ e.total|floatformat:0 }}
         </a>
       {% endfor %}
     </div>
@@ -100,10 +135,27 @@
           </select>
         </div>
         <div class="col-auto">
+          <label class="form-label small fw-semibold mb-1">Kurs</label>
+          <select name="course" class="form-select form-select-sm" onchange="this.form.submit()">
+            <option value="">— Barcha kurslar —</option>
+            <option value="none" {% if selected_course == 'none' %}selected{% endif %}>Umumiy (kurssiz)</option>
+            {% for c in courses %}<option value="{{ c.id }}" {% if selected_course == c.id|stringformat:"s" %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="col-auto">
+          <label class="form-label small fw-semibold mb-1">Xodim</label>
+          <select name="employee" class="form-select form-select-sm" onchange="this.form.submit()">
+            <option value="">— Barcha xodimlar —</option>
+            {% for emp in employees %}
+              <option value="{{ emp.id }}" {% if selected_employee == emp.id|stringformat:"s" %}selected{% endif %}>{{ emp.full_name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-auto">
           <label class="form-label small fw-semibold mb-1">Oy</label>
           <input type="month" name="month" value="{{ selected_month }}" class="form-control form-control-sm" onchange="this.form.submit()">
         </div>
-        {% if selected_category or selected_month or request.GET.q %}
+        {% if selected_category or selected_employee or selected_course or selected_month or request.GET.q %}
         <div class="col-auto">
           <a href="?" class="btn btn-outline-secondary btn-sm">✕ Tozalash</a>
         </div>
@@ -128,7 +180,9 @@
             <tr>
               <th class="ps-3">#</th>
               <th>Sana</th>
+              <th>Kurs</th>
               <th>Kategoriya</th>
+              <th>Xodim</th>
               <th>Summa (so'm)</th>
               <th>Izoh</th>
               <th>Kim kiritdi</th>
@@ -142,7 +196,9 @@
                 {% with offset=page.start_index|add:forloop.counter0 %}{{ offset }}{% endwith %}
               </td>
               <td class="align-middle">{{ e.spent_at|date:"d.m.Y" }}</td>
+              <td class="align-middle small">{% if e.course %}<span class="cat-badge" style="background:#e0f2f1;color:#00695c">{{ e.course.name }}</span>{% else %}<span class="text-muted">Umumiy</span>{% endif %}</td>
               <td class="align-middle"><span class="cat-badge">{{ e.category.name }}</span></td>
+              <td class="align-middle small">{% if e.employee %}👤 {{ e.employee.full_name }}{% else %}—{% endif %}</td>
               <td class="align-middle money text-danger">{{ e.amount|floatformat:0 }}</td>
               <td class="align-middle small text-muted">{{ e.note|default:"—" }}</td>
               <td class="align-middle small">
@@ -221,6 +277,31 @@
           </div>
         </div>
         <div class="mb-3">
+          <label class="form-label small fw-semibold">Kurs</label>
+          <select id="expCourse" class="form-select">
+            <option value="">Umumiy (kurssiz)</option>
+            {% for c in courses %}<option value="{{ c.id }}" {% if selected_course == c.id|stringformat:"s" %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Xodim (ixtiyoriy, oylik uchun)</label>
+          <div class="d-flex gap-2">
+            <select id="expEmployee" class="form-select">
+              <option value="">— Xodim tanlanmagan —</option>
+              {% for emp in employees %}
+                <option value="{{ emp.id }}">{{ emp.full_name }}</option>
+              {% endfor %}
+            </select>
+            <button type="button" class="btn btn-outline-secondary btn-sm text-nowrap" onclick="toggleNewEmployee()">
+              <i class="bi bi-plus-lg"></i> Yangi
+            </button>
+          </div>
+          <div id="newEmployeeBox" class="d-flex gap-2 mt-2" style="display:none">
+            <input type="text" id="newEmployeeName" class="form-control form-control-sm" placeholder="Xodim F.I.Sh">
+            <button type="button" class="btn btn-success btn-sm text-nowrap" onclick="addEmployee()">Saqlash</button>
+          </div>
+        </div>
+        <div class="mb-3">
           <label class="form-label small fw-semibold">Summa (so'm)</label>
           <input type="number" id="expAmount" class="form-control" min="1" placeholder="masalan: 500000">
         </div>
@@ -253,6 +334,48 @@ function toggleNewCategory() {
   const box = document.getElementById('newCategoryBox');
   box.style.display = box.style.display === 'none' ? 'flex' : 'none';
   if (box.style.display === 'flex') document.getElementById('newCategoryName').focus();
+}
+
+function toggleNewEmployee() {
+  const box = document.getElementById('newEmployeeBox');
+  box.style.display = box.style.display === 'none' ? 'flex' : 'none';
+  if (box.style.display === 'flex') document.getElementById('newEmployeeName').focus();
+}
+
+async function addEmployee() {
+  const nameInput = document.getElementById('newEmployeeName');
+  const name = nameInput.value.trim();
+  const errBox = document.getElementById('expError');
+  errBox.style.display = 'none';
+  if (!name) return;
+
+  try {
+    const res = await fetch('/xarajatlar/employee/add/', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRFToken': getCookie('csrftoken'),
+      },
+      body: JSON.stringify({full_name: name}),
+    });
+    const data = await res.json();
+    if (data.ok) {
+      const select = document.getElementById('expEmployee');
+      const opt = document.createElement('option');
+      opt.value = data.id;
+      opt.textContent = data.full_name;
+      select.appendChild(opt);
+      select.value = data.id;
+      nameInput.value = '';
+      document.getElementById('newEmployeeBox').style.display = 'none';
+    } else {
+      errBox.textContent = data.error || 'Xatolik yuz berdi';
+      errBox.style.display = 'block';
+    }
+  } catch (e) {
+    errBox.textContent = 'Server bilan bog\'lanishda xatolik';
+    errBox.style.display = 'block';
+  }
 }
 
 async function addCategory() {
@@ -293,6 +416,9 @@ async function addCategory() {
 
 async function addExpense() {
   const category_id = parseInt(document.getElementById('expCategory').value, 10);
+  const employeeVal = document.getElementById('expEmployee').value;
+  const employee_id = employeeVal ? parseInt(employeeVal, 10) : null;
+  const course_id = document.getElementById('expCourse').value || null;
   const amount = parseInt(document.getElementById('expAmount').value, 10);
   const spent_at = document.getElementById('expDate').value;
   const note = document.getElementById('expNote').value;
@@ -312,7 +438,7 @@ async function addExpense() {
         'Content-Type': 'application/json',
         'X-CSRFToken': getCookie('csrftoken'),
       },
-      body: JSON.stringify({category_id, amount, spent_at, note}),
+      body: JSON.stringify({category_id, employee_id, course_id, amount, spent_at, note}),
     });
     const data = await res.json();
     if (data.ok) {
@@ -341,5 +467,7 @@ async function deleteExpense(id) {
   } catch (e) {}
 }
 </script>
+{% include "tg_panel/_webapp.html" %}
+{% include "_vz_end.html" %}
 </body>
 </html>

@@ -68,7 +68,7 @@ class Command(BaseCommand):
         attest_topics = []
         
         for i in range(1, 21):
-            # Har 5 ta mavzudan biri "Maxsus topshiriq", qolganlari "Test"
+            # Har 5 ta mavzudan biri "Mock test", qolganlari "Test"
             is_test = (i % 5) != 0
             
             # Attestatsiya mavzulari

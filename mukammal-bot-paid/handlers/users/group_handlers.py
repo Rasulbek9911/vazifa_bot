@@ -12,7 +12,10 @@ from data.config import ADMINS
 from loader import dp, bot
 from states.group_state import AddGroupState, EditGroupState
 from filters.is_private import IsPrivate
+from filters.is_any_admin import IsAnyAdmin
 from handlers.users.admin_handlers import REGISTRATION_STRATEGY_LABELS
+from utils.permissions import is_any_admin, is_course_admin, is_course_admin_id
+from utils.admin_courses import get_admin_course_ids
 
 TARGET_ROLE_LABELS = {
     'student': "🎓 Talaba",
@@ -20,16 +23,20 @@ TARGET_ROLE_LABELS = {
 }
 
 
-def _is_admin(user_id) -> bool:
-    return str(user_id) in ADMINS
+async def _is_admin(user_id) -> bool:
+    return await is_any_admin(user_id)
 
 
 # ─── Guruh uchun kurs tanlash ──────────────────────────────────────────────
 
-async def _render_course_list(target):
+async def _render_course_list(target, telegram_id=None):
     from base_app.models import Course
 
     courses = await sync_to_async(list)(Course.objects.all().order_by('name'))
+    if telegram_id is not None:
+        course_ids = await get_admin_course_ids(telegram_id)
+        if course_ids is not None:
+            courses = [c for c in courses if c.id in course_ids]
     if not courses:
         keyboard = InlineKeyboardMarkup(row_width=1)
         keyboard.add(InlineKeyboardButton("➕ Yangi kurs yaratish", callback_data="goto_add_course"))
@@ -47,9 +54,10 @@ async def _render_course_list(target):
     await target.answer("👥 Qaysi kursning guruhlarini boshqarmoqchisiz?", reply_markup=keyboard)
 
 
-@dp.message_handler(IsPrivate(), lambda msg: msg.text == "👥 Guruhlarni boshqarish", user_id=ADMINS)
-async def manage_groups_start(message: types.Message):
-    await _render_course_list(message)
+@dp.message_handler(IsPrivate(), IsAnyAdmin(), lambda msg: msg.text == "👥 Guruhlarni boshqarish")
+async def manage_groups_start(message: types.Message, telegram_id=None):
+    telegram_id = telegram_id if telegram_id is not None else message.from_user.id
+    await _render_course_list(message, telegram_id)
 
 
 # ─── Bitta kursning guruhlar ro'yxati ──────────────────────────────────────
@@ -82,13 +90,13 @@ async def _render_group_list(callback_message, course):
 
 @dp.callback_query_handler(lambda c: c.data.startswith("groupmgmt_course_"), state="*")
 async def group_course_selected(callback: types.CallbackQuery, state: FSMContext):
-    if not _is_admin(callback.from_user.id):
+    course_id = int(callback.data.split("_")[-1])
+    if not await is_course_admin_id(callback.from_user.id, course_id):
         await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
         return
 
     from base_app.models import Course
 
-    course_id = int(callback.data.split("_")[-1])
     course = await sync_to_async(Course.objects.get)(id=course_id)
     await callback.message.delete()
     await _render_group_list(callback.message, course)
@@ -97,23 +105,23 @@ async def group_course_selected(callback: types.CallbackQuery, state: FSMContext
 
 @dp.callback_query_handler(lambda c: c.data == "groupmgmt_backcourses", state="*")
 async def group_back_to_courses(callback: types.CallbackQuery, state: FSMContext):
-    if not _is_admin(callback.from_user.id):
+    if not await _is_admin(callback.from_user.id):
         await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
         return
     await callback.message.delete()
-    await _render_course_list(callback.message)
+    await _render_course_list(callback.message, callback.from_user.id)
     await callback.answer()
 
 
 @dp.callback_query_handler(lambda c: c.data.startswith("groupmgmt_back_"), state="*")
 async def group_back_to_list(callback: types.CallbackQuery, state: FSMContext):
-    if not _is_admin(callback.from_user.id):
+    course_id = int(callback.data.split("_")[-1])
+    if not await is_course_admin_id(callback.from_user.id, course_id):
         await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
         return
 
     from base_app.models import Course
 
-    course_id = int(callback.data.split("_")[-1])
     course = await sync_to_async(Course.objects.get)(id=course_id)
     await callback.message.delete()
     await _render_group_list(callback.message, course)
@@ -124,11 +132,11 @@ async def group_back_to_list(callback: types.CallbackQuery, state: FSMContext):
 
 @dp.callback_query_handler(lambda c: c.data.startswith("groupmgmt_add_"), state="*")
 async def group_add_start(callback: types.CallbackQuery, state: FSMContext):
-    if not _is_admin(callback.from_user.id):
+    course_id = int(callback.data.split("_")[-1])
+    if not await is_course_admin_id(callback.from_user.id, course_id):
         await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
         return
 
-    course_id = int(callback.data.split("_")[-1])
     await state.update_data(course_id=course_id)
     await callback.message.edit_text(
         "➕ Yangi guruh\n\n📝 Guruh nomini yuboring:\n\n❌ Bekor qilish uchun /cancel"
@@ -137,7 +145,7 @@ async def group_add_start(callback: types.CallbackQuery, state: FSMContext):
     await callback.answer()
 
 
-@dp.message_handler(IsPrivate(), state=AddGroupState.waiting_for_name, user_id=ADMINS)
+@dp.message_handler(IsPrivate(), IsAnyAdmin(), state=AddGroupState.waiting_for_name)
 async def group_add_name(message: types.Message, state: FSMContext):
     name = message.text.strip()
     if not name:
@@ -168,7 +176,7 @@ async def group_add_name(message: types.Message, state: FSMContext):
 
 @dp.callback_query_handler(lambda c: c.data == "groupmgmt_skiplink", state=AddGroupState.waiting_for_telegram_id)
 async def group_add_skip_link(callback: types.CallbackQuery, state: FSMContext):
-    if not _is_admin(callback.from_user.id):
+    if not await _is_admin(callback.from_user.id):
         await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
         return
     await state.update_data(telegram_group_id=None)
@@ -176,7 +184,7 @@ async def group_add_skip_link(callback: types.CallbackQuery, state: FSMContext):
     await _ask_strategy_fields(callback.message, state)
 
 
-@dp.message_handler(IsPrivate(), state=AddGroupState.waiting_for_telegram_id, user_id=ADMINS)
+@dp.message_handler(IsPrivate(), IsAnyAdmin(), state=AddGroupState.waiting_for_telegram_id)
 async def group_add_telegram_id(message: types.Message, state: FSMContext):
     text = message.text.strip()
     if not (text.lstrip("-").isdigit()):
@@ -216,7 +224,7 @@ async def _ask_strategy_fields(target, state: FSMContext):
         await AddGroupState.waiting_for_max_students.set()
 
 
-@dp.message_handler(IsPrivate(), state=AddGroupState.waiting_for_score_min, user_id=ADMINS)
+@dp.message_handler(IsPrivate(), IsAnyAdmin(), state=AddGroupState.waiting_for_score_min)
 async def group_add_score_min(message: types.Message, state: FSMContext):
     text = message.text.strip()
     if text == "-":
@@ -235,7 +243,7 @@ async def group_add_score_min(message: types.Message, state: FSMContext):
     await AddGroupState.waiting_for_score_max.set()
 
 
-@dp.message_handler(IsPrivate(), state=AddGroupState.waiting_for_score_max, user_id=ADMINS)
+@dp.message_handler(IsPrivate(), IsAnyAdmin(), state=AddGroupState.waiting_for_score_max)
 async def group_add_score_max(message: types.Message, state: FSMContext):
     text = message.text.strip()
     if text == "-":
@@ -251,7 +259,7 @@ async def group_add_score_max(message: types.Message, state: FSMContext):
 
 @dp.callback_query_handler(lambda c: c.data.startswith("groupmgmt_addrole_"), state=AddGroupState.waiting_for_target_role)
 async def group_add_role(callback: types.CallbackQuery, state: FSMContext):
-    if not _is_admin(callback.from_user.id):
+    if not await _is_admin(callback.from_user.id):
         await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
         return
     role = callback.data[len("groupmgmt_addrole_"):]
@@ -262,7 +270,7 @@ async def group_add_role(callback: types.CallbackQuery, state: FSMContext):
     await AddGroupState.waiting_for_max_students.set()
 
 
-@dp.message_handler(IsPrivate(), state=AddGroupState.waiting_for_max_students, user_id=ADMINS)
+@dp.message_handler(IsPrivate(), IsAnyAdmin(), state=AddGroupState.waiting_for_max_students)
 async def group_add_max_students(message: types.Message, state: FSMContext):
     text = message.text.strip()
     if not text.isdigit() or int(text) <= 0:
@@ -338,14 +346,15 @@ async def _render_group_detail(target, group):
 
 @dp.callback_query_handler(lambda c: c.data.startswith("groupmgmt_detail_"), state="*")
 async def group_detail(callback: types.CallbackQuery, state: FSMContext):
-    if not _is_admin(callback.from_user.id):
-        await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
-        return
-
     from base_app.models import Group
 
     group_id = int(callback.data.split("_")[-1])
     group = await sync_to_async(Group.objects.select_related('course').get)(id=group_id)
+
+    if not is_course_admin(callback.from_user.id, group.course):
+        await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
+        return
+
     await callback.message.delete()
     await _render_group_detail(callback.message, group)
     await callback.answer()
@@ -353,17 +362,20 @@ async def group_detail(callback: types.CallbackQuery, state: FSMContext):
 
 @dp.callback_query_handler(lambda c: c.data.startswith("groupmgmt_rename_"), state="*")
 async def group_rename_start(callback: types.CallbackQuery, state: FSMContext):
-    if not _is_admin(callback.from_user.id):
+    from base_app.models import Group
+
+    group_id = int(callback.data.split("_")[-1])
+    group = await sync_to_async(Group.objects.select_related('course').get)(id=group_id)
+    if not is_course_admin(callback.from_user.id, group.course):
         await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
         return
-    group_id = int(callback.data.split("_")[-1])
     await state.update_data(edit_group_id=group_id)
     await callback.message.answer("✏️ Guruhning yangi nomini yuboring:\n\n❌ Bekor qilish uchun /cancel")
     await EditGroupState.waiting_for_new_name.set()
     await callback.answer()
 
 
-@dp.message_handler(IsPrivate(), state=EditGroupState.waiting_for_new_name, user_id=ADMINS)
+@dp.message_handler(IsPrivate(), IsAnyAdmin(), state=EditGroupState.waiting_for_new_name)
 async def group_rename_finish(message: types.Message, state: FSMContext):
     new_name = message.text.strip()
     if not new_name:
@@ -391,10 +403,13 @@ async def group_rename_finish(message: types.Message, state: FSMContext):
 
 @dp.callback_query_handler(lambda c: c.data.startswith("groupmgmt_link_"), state="*")
 async def group_link_start(callback: types.CallbackQuery, state: FSMContext):
-    if not _is_admin(callback.from_user.id):
+    from base_app.models import Group
+
+    group_id = int(callback.data.split("_")[-1])
+    group = await sync_to_async(Group.objects.select_related('course').get)(id=group_id)
+    if not is_course_admin(callback.from_user.id, group.course):
         await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
         return
-    group_id = int(callback.data.split("_")[-1])
     await state.update_data(edit_group_id=group_id)
     await callback.message.answer(
         "🔗 Telegram guruh ID sini yuboring.\n\n"
@@ -408,7 +423,7 @@ async def group_link_start(callback: types.CallbackQuery, state: FSMContext):
     await callback.answer()
 
 
-@dp.message_handler(IsPrivate(), state=EditGroupState.waiting_for_new_telegram_id, user_id=ADMINS)
+@dp.message_handler(IsPrivate(), IsAnyAdmin(), state=EditGroupState.waiting_for_new_telegram_id)
 async def group_link_finish(message: types.Message, state: FSMContext):
     text = message.text.strip()
     if not text.lstrip("-").isdigit():
@@ -429,17 +444,20 @@ async def group_link_finish(message: types.Message, state: FSMContext):
 
 @dp.callback_query_handler(lambda c: c.data.startswith("groupmgmt_editmax_"), state="*")
 async def group_edit_max_start(callback: types.CallbackQuery, state: FSMContext):
-    if not _is_admin(callback.from_user.id):
+    from base_app.models import Group
+
+    group_id = int(callback.data.split("_")[-1])
+    group = await sync_to_async(Group.objects.select_related('course').get)(id=group_id)
+    if not is_course_admin(callback.from_user.id, group.course):
         await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
         return
-    group_id = int(callback.data.split("_")[-1])
     await state.update_data(edit_group_id=group_id)
     await callback.message.answer("🔢 Yangi sig'imni yuboring (musbat raqam):\n\n❌ Bekor qilish uchun /cancel")
     await EditGroupState.waiting_for_new_max_students.set()
     await callback.answer()
 
 
-@dp.message_handler(IsPrivate(), state=EditGroupState.waiting_for_new_max_students, user_id=ADMINS)
+@dp.message_handler(IsPrivate(), IsAnyAdmin(), state=EditGroupState.waiting_for_new_max_students)
 async def group_edit_max_finish(message: types.Message, state: FSMContext):
     text = message.text.strip()
     if not text.isdigit() or int(text) <= 0:
@@ -461,10 +479,13 @@ async def group_edit_max_finish(message: types.Message, state: FSMContext):
 
 @dp.callback_query_handler(lambda c: c.data.startswith("groupmgmt_editscore_"), state="*")
 async def group_edit_score_start(callback: types.CallbackQuery, state: FSMContext):
-    if not _is_admin(callback.from_user.id):
+    from base_app.models import Group
+
+    group_id = int(callback.data.split("_")[-1])
+    group = await sync_to_async(Group.objects.select_related('course').get)(id=group_id)
+    if not is_course_admin(callback.from_user.id, group.course):
         await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
         return
-    group_id = int(callback.data.split("_")[-1])
     await state.update_data(edit_group_id=group_id)
     await callback.message.answer(
         "📊 Yangi minimal ball (cheklov bo'lmasa <code>-</code>):",
@@ -474,7 +495,7 @@ async def group_edit_score_start(callback: types.CallbackQuery, state: FSMContex
     await callback.answer()
 
 
-@dp.message_handler(IsPrivate(), state=EditGroupState.waiting_for_new_score_min, user_id=ADMINS)
+@dp.message_handler(IsPrivate(), IsAnyAdmin(), state=EditGroupState.waiting_for_new_score_min)
 async def group_edit_score_min_finish(message: types.Message, state: FSMContext):
     text = message.text.strip()
     if text == "-":
@@ -489,7 +510,7 @@ async def group_edit_score_min_finish(message: types.Message, state: FSMContext)
     await EditGroupState.waiting_for_new_score_max.set()
 
 
-@dp.message_handler(IsPrivate(), state=EditGroupState.waiting_for_new_score_max, user_id=ADMINS)
+@dp.message_handler(IsPrivate(), IsAnyAdmin(), state=EditGroupState.waiting_for_new_score_max)
 async def group_edit_score_max_finish(message: types.Message, state: FSMContext):
     text = message.text.strip()
     if text == "-":
@@ -515,10 +536,13 @@ async def group_edit_score_max_finish(message: types.Message, state: FSMContext)
 
 @dp.callback_query_handler(lambda c: c.data.startswith("groupmgmt_editrole_"), state="*")
 async def group_edit_role_start(callback: types.CallbackQuery, state: FSMContext):
-    if not _is_admin(callback.from_user.id):
+    from base_app.models import Group
+
+    group_id = int(callback.data.split("_")[-1])
+    group = await sync_to_async(Group.objects.select_related('course').get)(id=group_id)
+    if not is_course_admin(callback.from_user.id, group.course):
         await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
         return
-    group_id = int(callback.data.split("_")[-1])
     keyboard = InlineKeyboardMarkup(row_width=2)
     keyboard.add(
         InlineKeyboardButton(TARGET_ROLE_LABELS['student'], callback_data=f"groupmgmt_setrole_{group_id}:student"),
@@ -530,15 +554,14 @@ async def group_edit_role_start(callback: types.CallbackQuery, state: FSMContext
 
 @dp.callback_query_handler(lambda c: c.data.startswith("groupmgmt_setrole_"), state="*")
 async def group_edit_role_finish(callback: types.CallbackQuery, state: FSMContext):
-    if not _is_admin(callback.from_user.id):
-        await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
-        return
-
     from base_app.models import Group
 
     payload = callback.data[len("groupmgmt_setrole_"):]
     group_id_str, role = payload.split(":", 1)
     group = await sync_to_async(Group.objects.select_related('course').get)(id=int(group_id_str))
+    if not is_course_admin(callback.from_user.id, group.course):
+        await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
+        return
     group.target_role = role
     await sync_to_async(group.save)()
 
@@ -548,14 +571,13 @@ async def group_edit_role_finish(callback: types.CallbackQuery, state: FSMContex
 
 @dp.callback_query_handler(lambda c: c.data.startswith("groupmgmt_delconfirm_"), state="*")
 async def group_delete_confirm(callback: types.CallbackQuery, state: FSMContext):
-    if not _is_admin(callback.from_user.id):
-        await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
-        return
-
     from base_app.models import Group
 
     group_id = int(callback.data.split("_")[-1])
-    group = await sync_to_async(Group.objects.get)(id=group_id)
+    group = await sync_to_async(Group.objects.select_related('course').get)(id=group_id)
+    if not is_course_admin(callback.from_user.id, group.course):
+        await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
+        return
     count = await sync_to_async(group.enrolled_students.count)()
 
     keyboard = InlineKeyboardMarkup(row_width=2)
@@ -575,14 +597,13 @@ async def group_delete_confirm(callback: types.CallbackQuery, state: FSMContext)
 
 @dp.callback_query_handler(lambda c: c.data.startswith("groupmgmt_delyes_"), state="*")
 async def group_delete_execute(callback: types.CallbackQuery, state: FSMContext):
-    if not _is_admin(callback.from_user.id):
-        await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
-        return
-
     from base_app.models import Group
 
     group_id = int(callback.data.split("_")[-1])
     group = await sync_to_async(Group.objects.select_related('course').get)(id=group_id)
+    if not is_course_admin(callback.from_user.id, group.course):
+        await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
+        return
     group_name = group.name
 
     await sync_to_async(group.delete)()
@@ -598,3 +619,166 @@ async def group_id_command(message: types.Message):
     if message.chat.type not in ("group", "supergroup"):
         return
     await message.answer(f"🆔 Bu guruhning chat ID’si:\n<code>{message.chat.id}</code>", parse_mode="HTML")
+
+
+# ─── Guruhga (link orqali) qo'shilganda avtomatik biriktirish ──────────────
+# Ro'yxatdan o'tgan student botning istalgan guruhiga Telegram orqali (link bilan)
+# qo'shilsa, lekin bu hali Student.groups'da bo'lmasa — avtomatik biriktiriladi.
+# Aks holda o'sha guruhning kursi uchun vazifa/mavzular ko'rinmay qoladi.
+
+@dp.message_handler(content_types=types.ContentTypes.NEW_CHAT_MEMBERS)
+async def sync_new_group_member(message: types.Message):
+    if message.chat.type not in ("group", "supergroup"):
+        return
+
+    from base_app.models import Group, Student, CourseMembership
+
+    @sync_to_async
+    def _link_group(telegram_group_id, telegram_id):
+        try:
+            group = Group.objects.select_related('course').get(telegram_group_id=str(telegram_group_id))
+        except Group.DoesNotExist:
+            return None
+        try:
+            student = Student.objects.get(telegram_id=str(telegram_id))
+        except Student.DoesNotExist:
+            return None
+
+        if group.course:
+            from django.utils import timezone
+            membership, _ = CourseMembership.objects.get_or_create(student=student, course=group.course)
+            membership.group_joined_at = timezone.now()
+            membership.group_left_at = None
+            membership.save(update_fields=['group_joined_at', 'group_left_at', 'updated_at'])
+
+        if student.groups.filter(id=group.id).exists():
+            return None
+        student.groups.add(group)
+        return group.name
+
+    for member in message.new_chat_members:
+        if member.is_bot:
+            continue
+        try:
+            linked_group_name = await _link_group(message.chat.id, member.id)
+        except Exception as e:
+            print(f"❌ Guruhga avtomatik biriktirishda xatolik: {e}")
+            continue
+        if linked_group_name:
+            print(f"✅ {member.full_name} ({member.id}) avtomatik '{linked_group_name}' guruhiga biriktirildi")
+
+
+# ─── Guruh/kanal a'zoligini kuzatish (CourseMembership) ────────────────────
+# Call-center kim guruhga/kanalga kirgan-kirmaganini ko'rishi, va to'lov
+# muddati tugaganda "chiqarilgan" holatini aniqlash uchun. Kanallar
+# new_chat_members xabarini yubormaydi — shu sabab chat_member update turi
+# kerak (app.py'da ALLOWED_UPDATES ga qo'shilgan).
+
+_multi_warned = {}  # (telegram_id, kurs, tur) -> oxirgi ogohlantirish vaqti (monotonic): takrorlamaslik
+MULTI_WARN_COOLDOWN = 6 * 3600
+
+
+def _multi_sync(kind, student_id, course_id, joined_pk):
+    """Talaba AYNI kursning guruhlari (kind='group') yoki kanallari (kind='channel') dan nechtasida
+    ekanini jonli tekshiradi; 2+ bo'lsa nomlarini qaytaradi. Turli kurslarda bittadan bo'lishi normal."""
+    from django.db import close_old_connections
+    close_old_connections()
+    from base_app.bot_utils import get_chat_member_status
+    from base_app.models import CourseChannel, Group, Student
+    from base_app.membership import _INSIDE
+    s = Student.objects.get(id=student_id)
+    if kind == 'group':
+        ids = set(s.groups.filter(course_id=course_id).values_list('id', flat=True)) | {joined_pk}
+        chats = [(g.name, g.telegram_group_id) for g in Group.objects.filter(id__in=ids)
+                 if g.telegram_group_id]
+    else:
+        chats = [(c.title or c.telegram_id, c.telegram_id) for c in CourseChannel.objects.filter(course_id=course_id)]
+    if len(chats) < 2:
+        return []
+    inside = [name for name, cid in chats if get_chat_member_status(cid, s.telegram_id) in _INSIDE]
+    if len(inside) < 2:
+        return []
+    from base_app.support import notify_staff, responsible_operators
+    import html as _h
+    label = "guruhda" if kind == 'group' else "kanalda"
+    notify_staff(
+        responsible_operators(s),
+        f"⚠️ <b>Bir kursning bir nechta {label}</b>\n👤 {_h.escape(s.full_name)}\n"
+        + ", ".join(_h.escape(n) for n in inside),
+        f"/talabalar/{s.id}/", "👤 Talabani ochish")
+    return inside
+
+
+async def _warn_if_multiple(kind, student_id, course_id, chat_pk, telegram_id):
+    import asyncio
+    import html as _h
+    import time as _t
+    names = await asyncio.to_thread(_multi_sync, kind, student_id, course_id, chat_pk)
+    if not names:
+        return
+    key = (telegram_id, course_id, kind)
+    now = _t.monotonic()
+    if now - _multi_warned.get(key, -MULTI_WARN_COOLDOWN) < MULTI_WARN_COOLDOWN:
+        return
+    _multi_warned[key] = now
+    what, plural = ("guruhda", "guruhlardan") if kind == 'group' else ("kanalda", "kanallardan")
+    try:
+        await bot.send_message(
+            int(telegram_id),
+            f"⚠️ <b>Siz bir kursning bir nechta {what} turibsiz:</b> " + ", ".join(_h.escape(n) for n in names)
+            + f"\n\nFaqat <b>bitta</b> {what} bo'lishingiz kerak. Iltimos, <b>ortiqcha {plural} chiqing</b>. "
+            "Qaysi birida qolishni bilmasangiz, operator bilan bog'laning.",
+            parse_mode="HTML",
+        )
+    except Exception as e:
+        print(f"⚠️ Ko'p {what} ogohlantirishi yuborilmadi ({telegram_id}): {e}")
+
+
+@dp.chat_member_handler()
+async def track_chat_membership(update: types.ChatMemberUpdated):
+    if update.new_chat_member.user.is_bot:
+        return
+
+    from base_app.models import Group, Course, CourseMembership, Student
+
+    chat_id = str(update.chat.id)
+    telegram_id = str(update.new_chat_member.user.id)
+    is_member = update.new_chat_member.status in ("member", "administrator", "creator", "restricted")
+
+    @sync_to_async
+    def _update():
+        from django.utils import timezone
+
+        try:
+            student = Student.objects.get(telegram_id=telegram_id)
+        except Student.DoesNotExist:
+            return
+        now = timezone.now()
+
+        group = Group.objects.filter(telegram_group_id=chat_id).select_related('course').first()
+        if group and group.course:
+            membership, _ = CourseMembership.objects.get_or_create(student=student, course=group.course)
+            if is_member:
+                membership.group_joined_at = now
+                membership.group_left_at = None
+            else:
+                membership.group_left_at = now
+            membership.save(update_fields=['group_joined_at', 'group_left_at', 'updated_at'])
+            if is_member and group.course.support_enabled:
+                return ('group', student.id, group.course_id, group.id)
+            return
+
+        from base_app.models import CourseChannel
+        from base_app.channels import set_channel_member
+        channel = CourseChannel.objects.filter(telegram_id=chat_id).select_related('course').first()
+        if channel:
+            set_channel_member(student, channel, is_member)
+            if is_member and channel.course.support_enabled:
+                return ('channel', student.id, channel.course_id, channel.id)
+
+    try:
+        joined = await _update()
+        if joined:
+            await _warn_if_multiple(*joined, telegram_id)
+    except Exception as e:
+        print(f"❌ CourseMembership yangilashda xatolik: {e}")

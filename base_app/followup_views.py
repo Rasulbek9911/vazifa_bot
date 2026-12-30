@@ -11,7 +11,7 @@ from django.utils import timezone
 from django.core.paginator import Paginator
 from django.db.models import Count, Q
 
-from .models import Student, Topic, Task, Course, Group, FollowUp, CallHistory, PaymentPlan, Payment, OperatorProfile
+from .models import Student, Topic, Task, Course, Group, FollowUp, CallHistory, PaymentPlan, Payment, OperatorProfile, CourseMembership
 
 PAGE_SIZE = 20
 LOCK_MINUTES = 30
@@ -59,17 +59,21 @@ def _lock_status(fu, current_user):
     return 'locked_by_other'
 
 
-def _matches_search(student, search_q, search_q_digits):
+def _matches_search_row(full_name, phone, telegram_id, search_q, search_q_digits):
     if not search_q:
         return True
-    if search_q in student.full_name.lower():
+    if search_q in (full_name or '').lower():
         return True
     if search_q_digits:
-        if student.phone and search_q_digits in ''.join(ch for ch in student.phone if ch.isdigit()):
+        if phone and search_q_digits in ''.join(ch for ch in phone if ch.isdigit()):
             return True
-        if student.telegram_id and search_q_digits in student.telegram_id:
+        if telegram_id and search_q_digits in telegram_id:
             return True
     return False
+
+
+def _matches_search(student, search_q, search_q_digits):
+    return _matches_search_row(student.full_name, student.phone, student.telegram_id, search_q, search_q_digits)
 
 
 def _called_today_by_other(fu, current_user):
@@ -104,14 +108,26 @@ def followup_list(request):
 
     courses = Course.objects.filter(is_active=True).order_by('name')
 
-    # Operator biriktirilgan guruhlar
+    # Operator biriktirilgan guruhlar + hech qaysi operatorga bog'lanmagan guruhlar
+    # (masalan, umumiy test guruhi) — bunday guruhlar barcha operatorlarga ko'rinishi kerak
     operator_groups = []
     if not is_super:
+        assigned = []
         try:
             op_profile = user.operator_profile
-            operator_groups = list(op_profile.assigned_groups.select_related('course').order_by('name'))
+            assigned = list(op_profile.assigned_groups.select_related('course').order_by('name'))
         except OperatorProfile.DoesNotExist:
             pass
+        unassigned = list(
+            Group.objects.filter(operators__isnull=True).select_related('course').order_by('name')
+        )
+        seen_ids = set()
+        operator_groups = []
+        for g in assigned + unassigned:
+            if g.id not in seen_ids:
+                seen_ids.add(g.id)
+                operator_groups.append(g)
+        operator_groups.sort(key=lambda g: g.name)
 
     # Guruhlar (kurs filter bo'lsa shu kurs guruhlari; operator uchun faqat o'z guruhlari)
     groups_qs = Group.objects.filter(course__is_active=True).order_by('name')
@@ -178,34 +194,44 @@ def followup_list(request):
         .values_list('student_id', 'topic_id')
     )
     all_followups = {fu.student_id: fu for fu in FollowUp.objects.select_related('called_by', 'locked_by').all()}
-
-    students_qs = (
-        Student.objects.filter(groups__isnull=False, is_blocked=False)
-        .distinct()
-        .prefetch_related('groups__course')
-        .order_by('full_name')
-    )
-    if group_id:
-        students_qs = students_qs.filter(groups__id=group_id)
-    elif operator_groups:
-        # Operator uchun faqat biriktirilgan guruhlar studentlari
-        op_group_ids = [g.id for g in operator_groups]
-        students_qs = students_qs.filter(groups__id__in=op_group_ids)
-
-    students = list(students_qs)
     now = timezone.now()
+
+    # Talaba -> guruh/kurs bog'lanishlarini YENGIL (Group/Course model
+    # obyektlarisiz, xom values_list orqali) olamiz. Minglab studentga har
+    # safar to'liq Group+Course obyektlarini prefetch qilish (ORM obyekt
+    # yaratish) sahifani sekinlashtirar edi (~1s). To'liq model obyektlari
+    # faqat quyida, sahifalangan ~20 qator uchun quriladi.
+    base_students_qs = Student.objects.filter(groups__isnull=False, is_blocked=False)
+    if group_id:
+        base_students_qs = base_students_qs.filter(groups__id=group_id)
+    elif operator_groups:
+        op_group_ids = [g.id for g in operator_groups]
+        base_students_qs = base_students_qs.filter(groups__id__in=op_group_ids)
+    candidate_ids = list(base_students_qs.values_list('id', flat=True).distinct())
+
+    student_basic = {}
+    student_active_course_ids = {}
+    for sid, full_name, phone, telegram_id, cid, course_active in Student.objects.filter(
+        id__in=candidate_ids
+    ).values_list('id', 'full_name', 'phone', 'telegram_id', 'groups__course_id', 'groups__course__is_active'):
+        if sid not in student_basic:
+            student_basic[sid] = {'full_name': full_name, 'phone': phone, 'telegram_id': telegram_id}
+        if cid is not None and course_active:
+            student_active_course_ids.setdefault(sid, set()).add(cid)
+
+    candidate_ids.sort(key=lambda sid: (student_basic[sid]['full_name'] or ''))
 
     # --- NOT_CALLED ---
     not_called = []
-    for student in students:
-        if not _matches_search(student, search_q, search_q_digits):
+    for sid in candidate_ids:
+        basic = student_basic[sid]
+        if not _matches_search_row(basic['full_name'], basic['phone'], basic['telegram_id'], search_q, search_q_digits):
             continue
-        fu = all_followups.get(student.id)
+        fu = all_followups.get(sid)
         if fu and fu.called_at:
             continue
 
-        all_grps = list(student.groups.all())
-        student_course_ids = {g.course.id for g in all_grps if g.course and g.course.is_active}
+        student_course_ids = student_active_course_ids.get(sid)
         if not student_course_ids:
             continue
         if course_id:
@@ -213,7 +239,7 @@ def followup_list(request):
         else:
             filtered_topics = [t for t in active_topics if t.course_id in student_course_ids]
 
-        unsubmitted = [t for t in filtered_topics if (student.id, t.id) not in submitted_pairs]
+        unsubmitted = [t for t in filtered_topics if (sid, t.id) not in submitted_pairs]
         if len(unsubmitted) < 3:
             continue
 
@@ -221,11 +247,9 @@ def followup_list(request):
         called_today_other = _called_today_by_other(fu, user)
 
         not_called.append({
-            'student': student,
+            'student_id': sid,
             'unsubmitted': unsubmitted,
             'followup': fu,
-            'groups_str': ', '.join(g.name for g in all_grps),
-            'groups_list': all_grps,
             'progress': None,
             'original_count': None,
             'lock': lock,
@@ -244,23 +268,31 @@ def followup_list(request):
     for row in Task.objects.filter(student_id__in=called_student_ids).values('student_id', 'topic_id'):
         submitted_for_called.setdefault(row['student_id'], set()).add(row['topic_id'])
 
-    called_students_map = {
-        s.id: s
-        for s in Student.objects.filter(id__in=called_student_ids, is_blocked=False).prefetch_related('groups__course')
-    }
+    called_basic = {}
+    called_group_ids = {}
+    called_active_course_ids = {}
+    for sid, full_name, phone, telegram_id, gid, cid, course_active in Student.objects.filter(
+        id__in=called_student_ids, is_blocked=False
+    ).values_list('id', 'full_name', 'phone', 'telegram_id', 'groups__id', 'groups__course_id', 'groups__course__is_active'):
+        if sid not in called_basic:
+            called_basic[sid] = {'full_name': full_name, 'phone': phone, 'telegram_id': telegram_id}
+        if gid is not None:
+            called_group_ids.setdefault(sid, set()).add(gid)
+        if cid is not None and course_active:
+            called_active_course_ids.setdefault(sid, set()).add(cid)
 
     called_pending = []
     for fu in called_fus:
-        student = called_students_map.get(fu.student_id)
-        if not student:
+        sid = fu.student_id
+        basic = called_basic.get(sid)
+        if not basic:
             continue
-        if not _matches_search(student, search_q, search_q_digits):
-            continue
-        if group_id and not student.groups.filter(id=group_id).exists():
+        if not _matches_search_row(basic['full_name'], basic['phone'], basic['telegram_id'], search_q, search_q_digits):
             continue
 
-        all_grps = list(student.groups.all())
-        submitted = submitted_for_called.get(fu.student_id, set())
+        if group_id and group_id not in {str(g) for g in called_group_ids.get(sid, set())}:
+            continue
+        submitted = submitted_for_called.get(sid, set())
 
         if fu.topic_ids_at_call:
             original_ids = set(fu.topic_ids_at_call)
@@ -279,7 +311,7 @@ def followup_list(request):
             progress = len(submitted_from_original)
             original_count = len(fu.topic_ids_at_call)
         else:
-            student_course_ids = {g.course_id for g in all_grps if g.course and g.course.is_active}
+            student_course_ids = called_active_course_ids.get(sid, set())
             if course_id:
                 relevant = [t for t in active_topics if t.course_id in student_course_ids and str(t.course_id) == str(course_id)]
             else:
@@ -294,18 +326,16 @@ def followup_list(request):
         called_today_other = _called_today_by_other(fu, user)
 
         called_pending.append({
-            'student': student,
+            'student_id': sid,
             'unsubmitted': still_unsubmitted,
             'followup': fu,
-            'groups_str': ', '.join(g.name for g in all_grps),
-            'groups_list': all_grps,
             'progress': progress,
             'original_count': original_count,
             'lock': lock,
             'called_today_other': called_today_other,
         })
 
-    called_pending.sort(key=lambda x: x['student'].full_name)
+    called_pending.sort(key=lambda x: (called_basic[x['student_id']]['full_name'] or ''))
 
     if tab == 'blocked':
         active_list = blocked_list
@@ -313,6 +343,21 @@ def followup_list(request):
         active_list = not_called if tab == 'not_called' else called_pending
     paginator = Paginator(active_list, PAGE_SIZE)
     page = paginator.get_page(page_num)
+
+    # Faqat shu sahifada (odatda ~20 ta) ko'rsatiladigan qatorlar uchun
+    # to'liq Student/Group/Course model obyektlarini quramiz.
+    if tab in ('not_called', 'called_pending'):
+        page_ids = [item['student_id'] for item in page.object_list]
+        students_full = {
+            s.id: s
+            for s in Student.objects.filter(id__in=page_ids).prefetch_related('groups__course')
+        }
+        for item in page.object_list:
+            student = students_full.get(item['student_id'])
+            item['student'] = student
+            all_grps = list(student.groups.all()) if student else []
+            item['groups_list'] = all_grps
+            item['groups_str'] = ', '.join(g.name for g in all_grps)
 
     # Superadmin statistikasi va payment ma'lumotlari
     stats = None
@@ -357,6 +402,19 @@ def followup_list(request):
             }
         for item in page.object_list:
             item['payment'] = payment_map.get(item['student'].id)
+
+        # Kurs a'zoligi (guruh/kanalga qo'shilganmi) — call-center kim qayerga
+        # kirmaganini ko'rishi uchun. Kalit: (student_id, course_id).
+        memberships = CourseMembership.objects.filter(student_id__in=page_student_ids)
+        membership_map = {}
+        for m in memberships:
+            membership_map[(m.student_id, m.course_id)] = m
+        for item in page.object_list:
+            item_memberships = {}
+            for g in item['groups_list']:
+                if g.course_id:
+                    item_memberships[g.course_id] = membership_map.get((item['student'].id, g.course_id))
+            item['memberships'] = item_memberships
 
     return render(request, 'followup/list.html', {
         'students_data': page.object_list,  # har bir item['payment'] qo'shilgan (is_super uchun)
@@ -411,10 +469,14 @@ def followup_mark(request, student_id):
         note = body.get('note', '').strip()
         result = body.get('result', 'answered')
         force = body.get('force', False)
+        reason = body.get('reason', '') or ''
     except Exception:
         note = ''
         result = 'answered'
         force = False
+        reason = ''
+    if reason not in dict(CallHistory.REASON_CHOICES):
+        reason = ''
 
     # Boshqa operator bugun chaqirgan — force bo'lmasa blok
     fu, _ = FollowUp.objects.select_related('called_by').get_or_create(student=student)
@@ -439,12 +501,15 @@ def followup_mark(request, student_id):
     fu.locked_until = None
     fu.save()
 
-    CallHistory.objects.create(
+    call = CallHistory.objects.create(
         student=student,
         operator=request.user,
         note=note,
         result=result,
+        reason=reason,
     )
+    from .worklog import record_call
+    record_call(call)
 
     return JsonResponse({
         'ok': True,
@@ -477,9 +542,29 @@ def followup_unmark(request, student_id):
 def followup_block(request, student_id):
     if not (request.user.is_staff or request.user.is_superuser):
         return JsonResponse({'ok': False, 'error': 'Ruxsat yoq'}, status=403)
-    student = get_object_or_404(Student, id=student_id)
+    student = get_object_or_404(Student.objects.prefetch_related('groups__course'), id=student_id)
     student.is_blocked = True
     student.save(update_fields=['is_blocked'])
+
+    from .bot_utils import kick_from_chat, notify_student
+    courses_seen = set()
+    for group in student.groups.all():
+        if group.telegram_group_id:
+            kick_from_chat(group.telegram_group_id, student.telegram_id)
+        course = group.course
+        if not course or course.id in courses_seen:
+            continue
+        courses_seen.add(course.id)
+        if course.channel_telegram_id:
+            kick_from_chat(course.channel_telegram_id, student.telegram_id)
+        membership, _ = CourseMembership.objects.get_or_create(student=student, course=course)
+        membership.status = 'removed_blocked'
+        membership.group_left_at = timezone.now()
+        if course.channel_telegram_id:
+            membership.channel_left_at = timezone.now()
+        membership.save(update_fields=['status', 'group_left_at', 'channel_left_at', 'updated_at'])
+
+    notify_student(student.telegram_id, "⛔ Siz administrator tomonidan bloklandingiz va guruh(lar)/kanal(lar)dan chiqarildingiz.")
     return JsonResponse({'ok': True, 'blocked': True})
 
 
@@ -488,9 +573,36 @@ def followup_block(request, student_id):
 def followup_unblock(request, student_id):
     if not (request.user.is_staff or request.user.is_superuser):
         return JsonResponse({'ok': False, 'error': 'Ruxsat yoq'}, status=403)
-    student = get_object_or_404(Student, id=student_id)
+    student = get_object_or_404(Student.objects.prefetch_related('groups__course'), id=student_id)
     student.is_blocked = False
     student.save(update_fields=['is_blocked'])
+
+    from .bot_utils import notify_student, create_one_time_invite_link
+    # DIQQAT: group.invite_link / course.channel_invite_link (doimiy, saqlangan)
+    # ISHLATILMAYDI — ular cheksiz marta ishlatilishi mumkin (forward qilinsa
+    # ham). Har safar YANGI, faqat bitta odam ishlata oladigan link yaratamiz.
+    links = []
+    courses_seen = set()
+    for group in student.groups.all():
+        course = group.course
+        membership = CourseMembership.objects.filter(student=student, course=course).first() if course else None
+        if membership and membership.status == 'removed_blocked':
+            membership.status = 'active'
+            membership.save(update_fields=['status', 'updated_at'])
+        if group.telegram_group_id:
+            link = create_one_time_invite_link(group.telegram_group_id)
+            if link:
+                links.append(f"👥 Guruh: {link}")
+        if course and course.id not in courses_seen and course.channel_telegram_id:
+            courses_seen.add(course.id)
+            link = create_one_time_invite_link(course.channel_telegram_id)
+            if link:
+                links.append(f"📢 Kanal: {link}")
+
+    text = "✅ Blok olib tashlandi."
+    if links:
+        text += "\n\nQaytadan qo'shilish uchun:\n" + "\n".join(links)
+    notify_student(student.telegram_id, text)
     return JsonResponse({'ok': True, 'blocked': False})
 
 

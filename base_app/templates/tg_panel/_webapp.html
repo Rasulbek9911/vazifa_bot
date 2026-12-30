@@ -1,0 +1,40 @@
+{% if request.session.tg_panel %}
+{# Telegram WebApp ichida ochilgan sessiya: ready/expand, BackButton, "Chiqish" tugmalarini yashirish #}
+<style>
+  .tg-hide { display: none !important; }
+  /* iOS 16px dan kichik maydonga fokus bo'lganda sahifani kattalashtiradi */
+  @media (max-width: 768px) {
+    input.form-control, select.form-select, textarea.form-control { font-size: 16px !important; }
+  }
+</style>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script>
+(function () {
+  var tg = window.Telegram && window.Telegram.WebApp;
+  if (!tg) return;
+  tg.ready();
+  tg.expand();
+  // Telegram "ramkasi" sahifa ranglariga mos (navbar ko'k, fon och kulrang)
+  try { tg.setHeaderColor('#1a237e'); tg.setBackgroundColor('#f0f2f5'); } catch (e) {}
+  // Ro'yxat/chatni pastga surganda panel yopilib ketmasin (Bot API 7.7+)
+  try { if (tg.disableVerticalSwipes) tg.disableVerticalSwipes(); } catch (e) {}
+  window.tgPanel = tg;  // sahifa skriptlari uchun (masalan, yopishni tasdiqlash)
+  var home = "{{ panel_home|default:'/followup/' }}";
+  if (location.pathname !== home) {
+    tg.BackButton.show();
+    tg.BackButton.onClick(function () {
+      if (history.length > 1) history.back(); else location.href = home;
+    });
+  } else {
+    tg.BackButton.hide();
+  }
+  // t.me havolalari WebApp ichida emas, Telegram'ning o'zida ochilsin
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest && e.target.closest('a[href^="https://t.me/"]');
+    if (!a) return;
+    e.preventDefault();
+    tg.openTelegramLink(a.href);
+  });
+})();
+</script>
+{% endif %}

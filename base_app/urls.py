@@ -5,14 +5,26 @@ from .views import (
      TaskListView, TaskUpdateView, WeeklyReportPDFView, StudentListView,
      CreateInviteCodeView, ValidateInviteCodeView, StudentUpdateNameView, TopicCreateView,
      StudentResultsView, CoursesListView, CourseTopicsView,
-     TestStatsView, TestResultsJSONView,
+     TestStatsView, TestResultsJSONView, StudentCourseMembershipView,
+     StudentActiveCoursesView,
      LeaderboardView, StudentWalletView, AdminLeaderboardView, CoinMonthsView,
      AttendanceSessionCreateView, AttendanceMarkView, AttendanceCSVView,
 )
 from .followup_views import followup_list, followup_mark, followup_unmark, followup_tg_link, followup_lock, followup_block, followup_unblock
-from .payment_views import payment_list, payment_detail, payment_set_plan, payment_add, payment_delete
-from .expense_views import expense_list, expense_add, expense_delete, expense_category_add
+from .payment_views import payment_list, payment_detail, payment_set_plan, payment_add, payment_delete, payment_extend_deadline, payment_bulk_grace
+from .expense_views import expense_list, expense_add, expense_delete, expense_category_add, employee_add
 from .exam_views import exam_check_save
+from .ai_mentor_views import AIStateView, AIAskView, AIJobView
+from .vazifa_webapp_views import (
+    VerifyInitDataView as VzVerifyInitDataView,
+    PublicTopicsView as VzPublicTopicsView,
+    TopicInfoView as VzTopicInfoView,
+    SubmitAnswersView as VzSubmitAnswersView,
+    LeaderboardView as VzLeaderboardView,
+    ProfileView as VzProfileView,
+    ProfileUpdateView as VzProfileUpdateView,
+)
+
 
 urlpatterns = [
      # Student-related URLs
@@ -47,8 +59,13 @@ urlpatterns = [
      path("test-stats/", TestStatsView.as_view(), name="test-stats"),
      path("test-results-json/<str:test_code>/", TestResultsJSONView.as_view(), name="test-results-json"),
      path("kurslar/<int:pk>/topiclar/", CourseTopicsView.as_view(), name="course-topics"),
+     path("students/<str:telegram_id>/course-membership/<int:course_id>/", StudentCourseMembershipView.as_view(), name="student-course-membership"),
+     path("students/<str:telegram_id>/active-courses/", StudentActiveCoursesView.as_view(), name="student-active-courses"),
 
      # Tanga tizimi
+     path("ai/state/", AIStateView.as_view(), name="ai-state"),
+     path("ai/ask/", AIAskView.as_view(), name="ai-ask"),
+    path("ai/job/<int:job_id>/", AIJobView.as_view(), name="ai-job"),
      path("coins/leaderboard/", LeaderboardView.as_view(), name="coin-leaderboard"),
      path("coins/my/", StudentWalletView.as_view(), name="coin-my-wallet"),
      path("coins/admin-leaderboard/", AdminLeaderboardView.as_view(), name="coin-admin-leaderboard"),
@@ -58,6 +75,15 @@ urlpatterns = [
      path("attendance/session/", AttendanceSessionCreateView.as_view(), name="attendance-session-create"),
      path("attendance/mark/", AttendanceMarkView.as_view(), name="attendance-mark"),
      path("attendance/csv/", AttendanceCSVView.as_view(), name="attendance-csv"),
+
+     # ── Vazifa WebApp (test yechish + profile) ──
+     path('vazifa/verify-initdata/', VzVerifyInitDataView.as_view(), name='vazifa-verify-initdata'),
+     path('vazifa/public-topics/', VzPublicTopicsView.as_view(), name='vazifa-public-topics'),
+     path('vazifa/topic/<int:topic_id>/info/', VzTopicInfoView.as_view(), name='vazifa-topic-info'),
+     path('vazifa/submit/', VzSubmitAnswersView.as_view(), name='vazifa-submit'),
+     path('vazifa/leaderboard/<int:topic_id>/', VzLeaderboardView.as_view(), name='vazifa-leaderboard'),
+     path('vazifa/profile/', VzProfileView.as_view(), name='vazifa-profile'),
+     path('vazifa/profile/update/', VzProfileUpdateView.as_view(), name='vazifa-profile-update'),
 ]
 
 payment_urlpatterns = [
@@ -66,6 +92,8 @@ payment_urlpatterns = [
     path("<int:student_id>/set-plan/", payment_set_plan, name="payment-set-plan"),
     path("add/<int:plan_id>/", payment_add, name="payment-add"),
     path("delete/<int:payment_id>/", payment_delete, name="payment-delete"),
+    path("extend-deadline/<int:plan_id>/", payment_extend_deadline, name="payment-extend-deadline"),
+    path("bulk-grace/", payment_bulk_grace, name="payment-bulk-grace"),
 ]
 
 expense_urlpatterns = [
@@ -73,6 +101,7 @@ expense_urlpatterns = [
     path("add/", expense_add, name="expense-add"),
     path("delete/<int:expense_id>/", expense_delete, name="expense-delete"),
     path("category/add/", expense_category_add, name="expense-category-add"),
+    path("employee/add/", employee_add, name="employee-add"),
 ]
 
 followup_urlpatterns = [

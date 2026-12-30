@@ -1,0 +1,124 @@
+{% extends "dashboard/_base.html" %}
+{% block title %}Hududlar reytingi{% endblock %}
+{% block content %}
+  <div class="head">
+    <div><a class="muted" href="/dashboard/?course={{ course.id }}">← Panel</a>
+      <h2>🗺 Hududlar reytingi</h2>
+      <div class="muted">{{ n_students }} o'quvchi · {{ n_active }} tasida ball bor · {% if period %}{{ period }} oyi{% else %}butun davr{% endif %} · ballar matematikapro.uz dan</div></div>
+    {% if not error %}<a class="btn" href="?{{ qs }}&export=1">CSV yuklab olish</a>{% endif %}
+  </div>
+  {% if error %}<div class="msg error" style="margin-bottom:12px">{{ error }}</div>{% endif %}
+  <form method="get" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+    <select name="course" onchange="this.form.group.value='';this.form.month.value='';this.form.submit()">
+      {% for c in courses %}<option value="{{ c.id }}" {% if c.id == course.id %}selected{% endif %}>{{ c.name }}</option>{% endfor %}</select>
+    <select name="group" onchange="this.form.submit()"><option value="">Barcha guruhlar</option>
+      {% for g in groups %}<option value="{{ g.id }}" {% if group_id == g.id|stringformat:"s" %}selected{% endif %}>{{ g.name }}</option>{% endfor %}</select>
+    <select name="month" onchange="this.form.submit()"><option value="">Butun davr</option>
+      {% for m in months %}<option value="{{ m }}" {% if m == period %}selected{% endif %}>{{ m }}</option>{% endfor %}</select>
+    <select name="sort" onchange="this.form.submit()">
+      {% for k, label in sorts %}<option value="{{ k }}" {% if k == sort %}selected{% endif %}>Saralash: {{ label }}</option>{% endfor %}</select>
+  </form>
+
+  {% if region_rows %}
+  <div class="card" style="margin-bottom:12px">
+    <div style="font-weight:700;margin-bottom:4px">O'quvchilar soni — viloyat / tuman</div>
+    <div class="muted" style="margin-bottom:12px">Ustunni bosing — shu viloyat tumanlari bo'yicha grafik pastda chiqadi</div>
+
+    <div id="vb-chart" style="display:flex;align-items:flex-end;gap:12px;overflow-x:auto;padding:8px 4px 0;min-height:190px">
+      {% for r in region_rows %}
+      {{ r.tumanlar|json_script:r.tumanlar_id }}
+      <div class="vb-col" data-target="{{ r.tumanlar_id }}" data-label="{{ r.viloyat }}"
+           title="{{ r.viloyat }}: {{ r.n }}"
+           style="display:flex;flex-direction:column;align-items:center;cursor:pointer;min-width:30px;flex-shrink:0">
+        <div class="muted" style="font-size:11px;font-weight:700;margin-bottom:4px">{{ r.n }}</div>
+        <div class="vb-bar" style="width:22px;height:{{ r.bar_h }}px;border-radius:6px 6px 2px 2px;background:var(--ac);transition:transform .12s"></div>
+        <div class="muted" style="writing-mode:vertical-rl;transform:rotate(180deg);font-size:10.5px;margin-top:6px;max-height:92px;white-space:nowrap">{{ r.viloyat }}</div>
+      </div>
+      {% endfor %}
+    </div>
+
+    <div id="vb-sub-wrap" style="display:none;margin-top:16px;border-top:1px solid var(--bd);padding-top:12px">
+      <div style="font-weight:600;font-size:13px;margin-bottom:8px" id="vb-sub-title"></div>
+      <div id="vb-sub-chart" style="display:flex;align-items:flex-end;gap:9px;overflow-x:auto;padding:6px 2px 0;min-height:130px"></div>
+    </div>
+  </div>
+  <script>
+  (function () {
+    var cols = document.querySelectorAll('#vb-chart .vb-col');
+    var wrap = document.getElementById('vb-sub-wrap');
+    var title = document.getElementById('vb-sub-title');
+    var chart = document.getElementById('vb-sub-chart');
+    cols.forEach(function (col) {
+      col.addEventListener('click', function () {
+        cols.forEach(function (c) { c.querySelector('.vb-bar').style.transform = ''; });
+        col.querySelector('.vb-bar').style.transform = 'scaleY(1.04)';
+        var src = document.getElementById(col.getAttribute('data-target'));
+        var data = src ? JSON.parse(src.textContent) : [];
+        title.textContent = '🏘 ' + col.getAttribute('data-label') + ' — tumanlar bo\'yicha';
+        chart.innerHTML = '';
+        if (!data.length) {
+          chart.innerHTML = '<div class="muted">Tuman ma\'lumoti yo\'q</div>';
+        } else {
+          var maxN = Math.max.apply(null, data.map(function (d) { return d.n; }));
+          data.forEach(function (d) {
+            var h = Math.max(6, Math.round(d.n / maxN * 90));
+            var c = document.createElement('div');
+            c.title = d.tuman + ': ' + d.n;
+            c.style.cssText = 'display:flex;flex-direction:column;align-items:center;min-width:26px;flex-shrink:0';
+            c.innerHTML =
+              '<div class="muted" style="font-size:10px;font-weight:700;margin-bottom:3px">' + d.n + '</div>' +
+              '<div style="width:18px;height:' + h + 'px;border-radius:5px 5px 2px 2px;background:var(--ac);opacity:.7"></div>' +
+              '<div class="muted" style="writing-mode:vertical-rl;transform:rotate(180deg);font-size:10px;margin-top:5px;max-height:80px;white-space:nowrap">' + d.tuman + '</div>';
+            chart.appendChild(c);
+          });
+        }
+        wrap.style.display = 'block';
+      });
+    });
+  })();
+  </script>
+  {% endif %}
+
+
+  <div class="cols" style="margin:0 0 8px">
+    <div class="card">
+      <h2>Viloyatlar reytingi</h2>
+      <div class="scroll" style="overflow-x:auto"><table>
+        <tr><th>#</th><th>Viloyat</th><th>O'quvchi</th><th>Qatnashgan</th><th>Jami ball</th><th>O'rtacha</th></tr>
+        {% for r in viloyat_rows %}<tr{% if r.name == viloyat %} style="background:var(--acs)"{% endif %}>
+          <td>{{ r.place|default_if_none:"—" }}</td><td><a href="?{{ base_qs }}&viloyat={{ r.name|urlencode }}"><b>{{ r.name }}</b></a></td>
+          <td>{{ r.students }}</td><td>{{ r.active }} <span class="muted">{{ r.percent }}%</span></td><td>{{ r.total }}</td><td>{{ r.avg }}</td></tr>{% endfor %}
+      </table></div>
+    </div>
+    <div class="card">
+      <h2>Tumanlar reytingi{% if viloyat %} — {{ viloyat }}{% endif %}</h2>
+      {% if viloyat %}<a class="muted" href="?{{ base_qs }}">← Barcha viloyatlar</a>{% endif %}
+      <div class="scroll" style="overflow-x:auto"><table>
+        <tr><th>#</th><th>Tuman</th><th>O'quvchi</th><th>Qatnashgan</th><th>Jami ball</th><th>O'rtacha</th></tr>
+        {% for r in tuman_rows %}<tr{% if r.name == tuman and r.viloyat == viloyat %} style="background:var(--acs)"{% endif %}>
+          <td>{{ r.place|default_if_none:"—" }}</td><td><a href="?{{ base_qs }}&viloyat={{ r.viloyat|urlencode }}&tuman={{ r.name|urlencode }}#top"><b>{{ r.name }}</b></a>
+          {% if not viloyat %}<div class="muted">{{ r.viloyat }}</div>{% endif %}</td>
+          <td>{{ r.students }}</td><td>{{ r.active }} <span class="muted">{{ r.percent }}%</span></td><td>{{ r.total }}</td><td>{{ r.avg }}</td></tr>{% endfor %}
+      </table></div>
+    </div>
+  </div>
+  <div class="muted" style="margin-bottom:16px">«O'rtacha» — balli bor bir o'quvchiga. O'rtacha yoki foiz bo'yicha saralashda {{ min_ranked }} tadan kam qatnashchili hududlar pastga tushadi.</div>
+
+  <div class="card" id="top">
+    <h2>O'quvchilar reytingi — {% if tuman %}{{ viloyat }}, {{ tuman }}{% elif viloyat %}{{ viloyat }}{% else %}butun respublika{% endif %}
+      <span class="badge">{{ page.paginator.count }}</span></h2>
+    {% for r in students %}
+      <a href="/talabalar/{{ r.s.id }}/" class="row">
+        <div><b>{{ r.place }}. {{ r.s.full_name }}</b><div class="muted">{{ r.viloyat }} · {{ r.tuman }}{% if r.s.phone %} · {{ r.s.phone }}{% endif %}</div></div>
+        <b style="white-space:nowrap">{{ r.ball }} ball</b></a>
+    {% empty %}<div class="muted">Bu tanlov bo'yicha balli bor o'quvchi yo'q.</div>{% endfor %}
+  </div>
+
+  {% if page.has_other_pages %}
+  <div style="display:flex;justify-content:center;gap:12px;align-items:center;margin-top:12px">
+    {% if page.has_previous %}<a class="btn" href="?{{ qs }}&page={{ page.previous_page_number }}#top">‹</a>{% endif %}
+    <span class="muted">{{ page.number }} / {{ page.paginator.num_pages }}</span>
+    {% if page.has_next %}<a class="btn" href="?{{ qs }}&page={{ page.next_page_number }}#top">›</a>{% endif %}
+  </div>
+  {% endif %}
+{% endblock %}

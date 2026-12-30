@@ -1,0 +1,37 @@
+{% extends "dashboard/_base.html" %}
+{% block title %}70% bo'lim — talabalar{% endblock %}
+{% block content %}
+  <div class="head">
+    <div><a class="muted" href="/dashboard/">← Panel</a>
+      <h2>70% bo'lim — vaqtini kamaytirgan talabalar <span class="badge">{{ total }}</span></h2></div>
+  </div>
+  {% if bolim %}
+  <div class="muted" style="margin-bottom:12px">
+    Boshlang'ich vaqt {{ bolim.base_vaqt_min }} min, minimal {{ bolim.min_vaqt_min }} min.
+    Eng ko'p marta 70%+ o'tgan (eng ko'p vaqt kamaytirgan) birinchi.
+  </div>
+  {% endif %}
+
+  <div class="card">
+    {% for r in rows %}
+      <div class="row">
+        <div style="display:flex;gap:10px;align-items:baseline">
+          <b class="muted">#{{ r.tartib }}</b>
+          <div><b>{{ r.full_name }}</b><div class="muted">{{ r.group_name|default:"guruhsiz" }}</div></div>
+        </div>
+        <div style="text-align:right;white-space:nowrap">
+          <b>{{ r.joriy_vaqt_min }} min</b>
+          <div class="muted">−{{ r.kamaygan_min }} min · {{ r.qualifying_count }} marta</div>
+        </div>
+      </div>
+    {% empty %}<div class="muted">Hali hech kim vaqtini kamaytirmagan.</div>{% endfor %}
+  </div>
+
+  {% if total_pages > 1 %}
+  <div style="display:flex;justify-content:center;gap:12px;align-items:center;margin-top:12px">
+    {% if page > 1 %}<a class="btn" href="?page={{ page|add:"-1" }}">‹</a>{% endif %}
+    <span class="muted">{{ page }} / {{ total_pages }}</span>
+    {% if page < total_pages %}<a class="btn" href="?page={{ page|add:"1" }}">›</a>{% endif %}
+  </div>
+  {% endif %}
+{% endblock %}

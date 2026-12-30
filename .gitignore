@@ -141,3 +141,16 @@ image copy.png
 *.sqlite3
 *.sql
 CLAUDE.md
+
+# Server-only: zaxira nusxalar, yuklangan fayllar, build natijalari, hisobotlar, maxfiy sozlamalar
+*.bak
+*.bak.*
+node_modules/
+webapp/dist/
+webapp/dist.bak.*/
+staticfiles/
+media/
+*.xlsx
+.claude/
+kitob-bot/.env
+mukammal-bot-paid/.env

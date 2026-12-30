@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Xodimlar statistikasi</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.css" rel="stylesheet">
+<style>
+  body { background: #f0f2f5; font-family: 'Segoe UI', sans-serif; }
+  .navbar { background: #1a237e; }
+  .card-x { background: #fff; border-radius: 14px; padding: 14px; margin-bottom: 14px;
+            box-shadow: 0 1px 4px rgba(0,0,0,.06); }
+  .chip { display: inline-block; border: 1px solid #d0d4e4; border-radius: 20px; padding: 5px 14px;
+          font-size: .88rem; color: #333; text-decoration: none; background: #fff; margin: 2px; }
+  .chip.active { background: #1a237e; color: #fff; border-color: #1a237e; }
+  table.stats { font-size: .85rem; white-space: nowrap; }
+  table.stats th { font-size: .75rem; color: #555; font-weight: 600; vertical-align: bottom; white-space: normal; min-width: 70px; }
+  table.stats td.num, table.stats th.num { text-align: right; }
+  table.stats tr.total td { font-weight: 700; background: #f5f6fb; }
+  .money { font-weight: 700; color: #1b5e20; }
+  .kpi { border-radius: 12px; padding: 12px 14px; background: #f5f6fb; }
+  .kpi .v { font-size: 1.3rem; font-weight: 700; }
+  .kpi .l { font-size: .75rem; color: #666; }
+</style>
+{% include "_vz_head.html" %}
+</head>
+<body class="vz">
+{% include "_vz_sidebar.html" %}
+
+<nav class="navbar navbar-dark px-3 py-2 mb-3">
+  <span class="navbar-brand fw-bold"><i class="bi bi-cash-coin me-2"></i>Xodimlar ishi va oylik</span>
+  <a href="/dashboard/" class="btn btn-outline-light btn-sm tg-hide"><i class="bi bi-grid"></i></a>
+</nav>
+{% include "_hub_tabs.html" %}
+
+<div class="container" style="max-width:1100px">
+  {% for m in messages %}<div class="alert alert-{% if m.tags == 'error' %}danger{% else %}{{ m.tags }}{% endif %} py-2">{{ m }}</div>{% endfor %}
+
+  <div class="card-x">
+    <div class="mb-2">
+      <span class="small text-muted me-1">Kurs:</span>
+      {% for c in courses %}<a href="?{{ period_qs_nocourse }}&course={{ c.id }}" class="chip {% if course and course.id == c.id %}active{% endif %}">{{ c.name }}</a>{% endfor %}
+      <a href="?{{ period_qs_nocourse }}&course=all" class="chip {% if not course %}active{% endif %}">Barcha kurslar</a>
+    </div>
+    <a href="?preset=this&course={% if course %}{{ course.id }}{% else %}all{% endif %}" class="chip {% if preset == 'this' %}active{% endif %}">Joriy oy</a>
+    <a href="?preset=last&course={% if course %}{{ course.id }}{% else %}all{% endif %}" class="chip {% if preset == 'last' %}active{% endif %}">O'tgan oy</a>
+    <form method="get" class="d-inline-flex gap-1 align-items-center mt-1 me-2">
+      <input type="month" name="month" value="{{ month_str }}" class="form-control form-control-sm" style="width:auto" onchange="this.form.submit()" title="Oyni tanlang">
+    </form>
+    <form method="get" class="d-inline-flex flex-wrap gap-1 align-items-center mt-1">
+      <input type="hidden" name="course" value="{% if course %}{{ course.id }}{% else %}all{% endif %}">
+      <input type="date" name="from" value="{{ start|date:'Y-m-d' }}" class="form-control form-control-sm" style="width:auto">
+      <span>—</span>
+      <input type="date" name="to" value="{{ end|date:'Y-m-d' }}" class="form-control form-control-sm" style="width:auto">
+      <button class="btn btn-sm {% if preset == 'custom' %}btn-primary{% else %}btn-outline-primary{% endif %}">Ko'rsatish</button>
+    </form>
+    <div class="small text-muted mt-2">Davr: <b>{{ start|date:"d.m.Y" }} — {{ end|date:"d.m.Y" }}</b>.
+      Kurs: <b>{% if course %}{{ course.name }}{% else %}barcha kurslar (aralash){% endif %}</b>.
+      Hisob faqat "Operator tizimi" yoqilgan kurs talabalari bilan qilingan ishlar bo'yicha.</div>
+  </div>
+
+  <div class="row g-2 mb-3">
+    <div class="col-6 col-md-3"><div class="kpi"><div class="v money">{{ totals.total|floatformat:"0g" }}</div><div class="l">Jami hisoblangan (so'm)</div></div></div>
+    <div class="col-6 col-md-3"><div class="kpi"><div class="v">{{ totals.contact_units }}</div><div class="l">Haqli kunlik ishlar</div></div></div>
+    <div class="col-6 col-md-3"><div class="kpi"><div class="v">{{ totals.tasks_closed }}</div><div class="l">Yopilgan vazifalar</div></div></div>
+    <div class="col-6 col-md-3"><div class="kpi"><div class="v {% if totals.flagged %}text-warning{% endif %}">{{ totals.flagged }}</div><div class="l">Shubhali ishlar</div></div></div>
+  </div>
+
+  <div class="card-x">
+    <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+      <div class="fw-bold">Xodimlar bo'yicha</div>
+      <div class="d-flex gap-2 flex-wrap">
+        <a href="/xodimlar/" class="btn btn-sm btn-outline-primary"><i class="bi bi-person-plus"></i> Xodim qo'shish / tahrirlash</a>
+        <a href="/statistika/xodimlar/export/?{{ period_qs }}&kind=summary" class="btn btn-sm btn-outline-success">
+          <i class="bi bi-file-earmark-spreadsheet"></i> Excel (oylik)</a>
+        <a href="/statistika/xodimlar/export/?{{ period_qs }}&kind=detail" class="btn btn-sm btn-outline-secondary">
+          <i class="bi bi-list-ul"></i> Barcha ishlar</a>
+      </div>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-sm table-hover stats mb-0">
+        <thead><tr>
+          <th>Xodim</th>
+          <th class="num">Qo'ng'iroq ✅</th>
+          <th class="num">Qo'ng'iroq ❌</th>
+          <th class="num">Chatda talaba</th>
+          <th class="num">Haqli ish</th>
+          <th class="num">To'lov biriktirgan</th>
+          <th class="num">Ustozga yo'naltirgan</th>
+          <th class="num">Yopgan vazifa</th>
+          <th class="num">O'rt. yopish</th>
+          <th class="num">⚠️</th>
+          <th class="num">Belgilangan oylik</th>
+          <th class="num">Summa</th>
+          <th class="num">Oylik to'lovi</th>
+        </tr></thead>
+        <tbody>
+        {% for r in rows %}
+          <tr>
+            <td><a href="/statistika/xodimlar/{{ r.user.id }}/?{{ period_qs }}" class="text-decoration-none">{{ r.name }}</a>
+              <div class="text-muted" style="font-size:.7rem">{{ r.role }}{% if not r.user.is_active %} · o'chirilgan{% endif %}</div></td>
+            <td class="num">{{ r.calls_answered|default:"" }}</td>
+            <td class="num">{{ r.calls_unanswered|default:"" }}</td>
+            <td class="num">{{ r.chat_students|default:"" }}</td>
+            <td class="num">{{ r.contact_units|default:"" }}</td>
+            <td class="num">{% if r.pay_count %}{{ r.pay_count }} <span class="text-muted">({{ r.pay_sum|floatformat:"0g" }})</span>{% endif %}</td>
+            <td class="num">{{ r.tasks_created|default:"" }}</td>
+            <td class="num">{{ r.tasks_closed|default:"" }}</td>
+            <td class="num">{% if r.avg_close_hours is not None %}{{ r.avg_close_hours }} soat{% endif %}</td>
+            <td class="num">{% if r.flagged %}<a href="/statistika/xodimlar/{{ r.user.id }}/?{{ period_qs }}&only=flagged" class="text-warning fw-bold">{{ r.flagged }}</a>{% endif %}</td>
+            <td class="num">{% if r.fixed %}{{ r.fixed|floatformat:"0g" }}{% endif %}</td>
+            <td class="num money">{{ r.total|floatformat:"0g" }}</td>
+            <td class="num">
+              {% if not single_month %}<span class="text-muted small">oy tanlang</span>
+              {% elif r.payout %}
+                <span class="badge bg-success" title="{{ r.payout.note }}">✅ {{ r.payout.amount|floatformat:"0g" }} · {{ r.payout.paid_at|date:"d.m" }}</span>
+                <button class="btn btn-link btn-sm p-0" title="O'zgartirish" data-uid="{{ r.user.id }}" data-name="{{ r.name }}" data-calc="{{ r.total }}" data-amount="{{ r.payout.amount }}" data-date="{{ r.payout.paid_at|date:'Y-m-d' }}" data-note="{{ r.payout.note }}" onclick="openPay(this)">✏️</button>
+                <form method="post" action="/statistika/oylik/bekor/" class="d-inline" onsubmit="return confirm('To\'lov belgisi olib tashlansinmi? Xarajat ham o\'chadi.')">
+                  {% csrf_token %}<input type="hidden" name="user_id" value="{{ r.user.id }}"><input type="hidden" name="month" value="{{ month_str }}"><input type="hidden" name="course_id" value="{{ course_id_str }}"><input type="hidden" name="back" value="/statistika/xodimlar/?{{ period_qs }}">
+                  <button class="btn btn-link btn-sm p-0 text-danger" title="Bekor qilish">✕</button>
+                </form>
+              {% else %}
+                <button class="btn btn-sm btn-outline-success py-0" data-uid="{{ r.user.id }}" data-name="{{ r.name }}" data-calc="{{ r.total }}" data-amount="{{ r.total }}" data-date="{{ today|date:'Y-m-d' }}" data-note="" onclick="openPay(this)">To'landi</button>
+              {% endif %}
+            </td>
+          </tr>
+        {% empty %}
+          <tr><td colspan="13" class="text-center text-muted py-4">Bu davrda ish qayd etilmagan.</td></tr>
+        {% endfor %}
+        </tbody>
+        {% if rows %}
+        <tfoot><tr class="total">
+          <td>Jami</td>
+          <td class="num">{{ totals.calls_answered }}</td>
+          <td class="num">{{ totals.calls_unanswered }}</td>
+          <td class="num">{{ totals.chat_students }}</td>
+          <td class="num">{{ totals.contact_units }}</td>
+          <td class="num">{{ totals.pay_count }}</td>
+          <td class="num">{{ totals.tasks_created }}</td>
+          <td class="num">{{ totals.tasks_closed }}</td>
+          <td></td>
+          <td class="num">{{ totals.flagged }}</td>
+          <td class="num">{{ totals.fixed|floatformat:"0g" }}</td>
+          <td class="num money">{{ totals.total|floatformat:"0g" }}</td>
+          <td></td>
+        </tr></tfoot>
+        {% endif %}
+      </table>
+    </div>
+  </div>
+
+  <div class="card-x">
+    <div class="fw-bold mb-1">💰 Stavkalar</div>
+    <div class="small text-muted mb-2">O'zgartirilgan stavka faqat <b>bundan keyingi</b> ishlarga qo'llanadi — o'tgan hisob o'zgarmaydi.</div>
+    <form method="post" action="/statistika/stavkalar/">
+      {% csrf_token %}
+      <input type="hidden" name="period_qs" value="{{ period_qs }}">
+      {% for rate, label in rates %}
+        <div class="row g-2 align-items-center mb-2">
+          <div class="col-12 col-md-8 small">{{ label }}</div>
+          <div class="col-8 col-md-3"><input name="rate_{{ rate.action }}" value="{{ rate.amount }}" inputmode="numeric" class="form-control form-control-sm text-end"></div>
+          <div class="col-4 col-md-1 small text-muted">so'm</div>
+        </div>
+      {% endfor %}
+      <button class="btn btn-sm btn-primary">Saqlash</button>
+    </form>
+  </div>
+</div>
+
+<!-- Oylik to'langanini belgilash -->
+<div class="modal fade" id="payModal" tabindex="-1"><div class="modal-dialog"><form method="post" action="/statistika/oylik/tolash/" class="modal-content">
+  {% csrf_token %}
+  <input type="hidden" name="user_id" id="payUser"><input type="hidden" name="month" value="{{ month_str }}">
+  <input type="hidden" name="course_id" value="{{ course_id_str }}"><input type="hidden" name="calculated" id="payCalc">
+  <input type="hidden" name="back" value="/statistika/xodimlar/?{{ period_qs }}">
+  <div class="modal-header"><h6 class="modal-title" id="payTitle"></h6><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+  <div class="modal-body">
+    <div class="small text-muted mb-2">Oy: <b>{{ month_str }}</b> · Kurs: <b>{% if course %}{{ course.name }}{% else %}barcha{% endif %}</b>. Saqlansa Xarajatlarga ("Oylik") yoziladi.</div>
+    <label class="form-label small mb-1">Haqiqatda to'langan summa (so'm)</label>
+    <input name="amount" id="payAmount" class="form-control mb-2" inputmode="numeric" required>
+    <label class="form-label small mb-1">To'langan sana</label>
+    <input type="date" name="paid_at" id="payDate" class="form-control mb-2" required>
+    <label class="form-label small mb-1">Izoh (ixtiyoriy)</label>
+    <input name="note" id="payNote" class="form-control" maxlength="255" placeholder="masalan: avans / naqd / karta">
+  </div>
+  <div class="modal-footer"><button class="btn btn-success">Saqlash</button></div>
+</form></div></div>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+function openPay(btn) {
+  const d = btn.dataset, uid = d.uid, name = d.name, calc = d.calc, amount = d.amount, date = d.date, note = d.note;
+  document.getElementById('payUser').value = uid;
+  document.getElementById('payCalc').value = calc;
+  document.getElementById('payTitle').textContent = name + " — oylik to'lovi (hisoblangan: " + Number(calc).toLocaleString('ru') + " so'm)";
+  document.getElementById('payAmount').value = amount;
+  document.getElementById('payDate').value = date;
+  document.getElementById('payNote').value = note || '';
+  new bootstrap.Modal(document.getElementById('payModal')).show();
+}
+</script>
+{% include "tg_panel/_webapp.html" %}
+{% include "_vz_end.html" %}
+</body>
+</html>

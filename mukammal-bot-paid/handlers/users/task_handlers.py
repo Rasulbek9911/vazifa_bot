@@ -6,15 +6,19 @@ from aiogram import types
 import aiohttp
 import re
 import json
+import time
 from aiogram.dispatcher import FSMContext
 from aiogram.dispatcher.filters import Text, Command
-from data.config import ADMINS, API_BASE_URL, MILLIY_ADMIN, ATTESTATSIYA_ADMIN
+from data.config import ADMINS, API_BASE_URL
 from loader import dp, bot
 from states.task_state import TaskState
 from keyboards.default.vazifa_keyboard import build_vazifa_keyboard
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from filters.is_private import IsPrivate
+from filters.is_any_admin import IsAnyAdmin
 from utils.course_guard import course_guard_message
+from utils.permissions import is_course_admin_id
+from utils.admin_courses import get_admin_course_ids
 
 
 # General channel/group ID is configured in data.config
@@ -25,12 +29,6 @@ async def send_test(message: types.Message, state: FSMContext):
     await state.update_data(task_type="test")
     # ✨ YANGI: Avvali course_type tanlash
     await _ask_course_type(message, state, "📝 Test")
-
-@dp.message_handler(IsPrivate(), Text(equals="📋 Maxsus topshiriq yuborish"))
-async def send_assignment(message: types.Message, state: FSMContext):
-    await state.update_data(task_type="assignment")
-    # ✨ YANGI: Avvali course_type tanlash
-    await _ask_course_type(message, state, "📋 Maxsus topshiriq")
 
 async def _ask_course_type(message: types.Message, state: FSMContext, task_name: str):
     """Course type (milliy_sert / attestatsiya) tanlash"""
@@ -72,12 +70,20 @@ async def _ask_course_type(message: types.Message, state: FSMContext, task_name:
                 if not all_groups:
                     return None, None
 
-                student_courses = set()
-                for grp in all_groups:
-                    if grp.course and grp.course.is_active:
-                        student_courses.add(grp.course.code)
+                # Faqat FAOL kursga tegishli guruhlarga a'zolik talab qilinadi.
+                # Eski/o'chirilgan (nofaol kurs yoki kursi yo'q) guruhlar tekshiruvdan
+                # chiqariladi — aks holda student allaqachon yopilgan guruhga
+                # qo'shilishni talab qilib, vazifa yubora olmay qoladi.
+                active_groups = [g for g in all_groups if g.course and g.course.is_active]
 
-                return list(all_groups), list(student_courses)
+                if not active_groups:
+                    return None, None
+
+                student_courses = set()
+                for grp in active_groups:
+                    student_courses.add(grp.course.code)
+
+                return list(active_groups), list(student_courses)
 
             all_groups, student_courses = await get_student_groups_and_courses(telegram_id)
 
@@ -145,20 +151,105 @@ async def _check_group_and_send_topics(message: types.Message, state: FSMContext
     
     # Agar hech bo'lmasa bitta guruhga qo'shilmagan bo'lsa
     if not_joined_groups or kicked_from_groups:
-        msg = "⚠️ Siz ba'zi guruhlarga qo'shilmagansiz:\n\n"
-        
+        from asgiref.sync import sync_to_async
+        from base_app.bot_utils import has_valid_course_access
+
+        @sync_to_async
+        def _check_access(course):
+            from base_app.models import Student
+            try:
+                student = Student.objects.get(telegram_id=str(telegram_id))
+            except Student.DoesNotExist:
+                return False
+            return has_valid_course_access(student, course)
+
+        @sync_to_async
+        def _save_invite_link(group_id, link):
+            from base_app.models import Group
+            Group.objects.filter(id=group_id).update(invite_link=link)
+
+        @sync_to_async
+        def _courses_map(group_ids):
+            # grp.course FK'siga to'g'ridan-to'g'ri murojaat qilib bo'lmaydi —
+            # all_groups FSM state'da oldindan (select_related'siz) saqlangan,
+            # shuning uchun bitta so'rov bilan barcha kurslarni oldindan olamiz.
+            from base_app.models import Group
+            return {g.id: g.course for g in Group.objects.filter(id__in=group_ids).select_related('course')}
+
+        courses_map = await _courses_map(
+            [g.id for g in list(not_joined_groups) + list(kicked_from_groups)]
+        )
+
+        # payment_mode='bot' guruhlar uchun: to'lamagan bo'lsa hech qanday link
+        # berilmaydi (o'rniga to'lov so'raladi); to'lagan bo'lsa YANGI, faqat
+        # bitta odam ishlata oladigan (member_limit=1) link yaratiladi — DOIMIY
+        # (Group.invite_link) link BERILMAYDI, chunki u cheksiz marta
+        # ishlatilishi/forward qilinishi mumkin. Qo'lda (manual) kurslar uchun
+        # eski xatti-harakat (doimiy link, kick bo'lsa admin xabar) o'zgarmaydi.
+        bot_unpaid_courses = set()
+        join_lines = []
+        manual_kicked_groups = []
+
         for grp in not_joined_groups:
-            msg += f"❌ {grp.name}"
-            if grp.invite_link:
-                msg += f"\n   🔗 {grp.invite_link}"
-            msg += "\n"
-        
-        if kicked_from_groups:
+            course = courses_map.get(grp.id)
+            if course and course.payment_mode == 'bot':
+                if not await _check_access(course):
+                    bot_unpaid_courses.add(course.name)
+                    continue
+                try:
+                    invite = await bot.create_chat_invite_link(
+                        grp.telegram_group_id, member_limit=1, expire_date=int(time.time()) + 24 * 3600,
+                    )
+                    join_lines.append(f"❌ {grp.name}\n   🔗 {invite.invite_link}")
+                except Exception as e:
+                    print(f"❌ {grp.name} uchun 1-martalik link yaratib bo'lmadi: {e}")
+                    join_lines.append(f"❌ {grp.name}\n   ⚠️ Havola yaratib bo'lmadi — admin bilan bog'laning")
+            else:
+                link = grp.invite_link
+                if not link and grp.telegram_group_id:
+                    try:
+                        invite = await bot.create_chat_invite_link(grp.telegram_group_id)
+                        link = invite.invite_link
+                        await _save_invite_link(grp.id, link)
+                    except Exception as e:
+                        print(f"❌ {grp.name} uchun invite link yaratib bo'lmadi: {e}")
+                join_lines.append(
+                    f"❌ {grp.name}\n   🔗 {link}" if link
+                    else f"❌ {grp.name}\n   ⚠️ Havola yo'q — admin bilan bog'laning (bot guruhda admin emas)"
+                )
+
+        for grp in kicked_from_groups:
+            course = courses_map.get(grp.id)
+            if course and course.payment_mode == 'bot':
+                if not await _check_access(course):
+                    bot_unpaid_courses.add(course.name)
+                    continue
+                try:
+                    invite = await bot.create_chat_invite_link(
+                        grp.telegram_group_id, member_limit=1, expire_date=int(time.time()) + 24 * 3600,
+                    )
+                    join_lines.append(f"❌ {grp.name}\n   🔗 {invite.invite_link}")
+                except Exception:
+                    join_lines.append(f"❌ {grp.name}\n   ⚠️ Havola yaratib bo'lmadi — admin bilan bog'laning")
+            else:
+                manual_kicked_groups.append(grp)
+
+        msg = ""
+        if bot_unpaid_courses:
+            courses_text = ", ".join(sorted(bot_unpaid_courses))
+            msg += (
+                f"❌ <b>{courses_text}</b> guruhiga qo'shilish uchun avval to'lov qilishingiz kerak.\n"
+                f"💰 Balans bo'limidan to'lovni amalga oshiring.\n\n"
+            )
+        if join_lines:
+            msg += "⚠️ Siz ba'zi guruhlarga qo'shilmagansiz:\n\n" + "\n".join(join_lines) + "\n"
+
+        if manual_kicked_groups:
             msg += "\n🚫 Quyidagi guruhlardan chiqarilgansiz:\n"
-            for grp in kicked_from_groups:
+            for grp in manual_kicked_groups:
                 msg += f"   • {grp.name}\n"
             msg += "\n📞 Admin bilan bog'lanib, qayta qo'shilishni so'rang.\n"
-            
+
             # Adminlarga xabar
             admin_msg = (
                 f"🔔 Kicked user qayta guruhlarga qo'shilmoqchi:\n\n"
@@ -167,18 +258,21 @@ async def _check_group_and_send_topics(message: types.Message, state: FSMContext
                 f"📱 Username: @{message.from_user.username or 'N/A'}\n\n"
                 f"🔗 Guruhlar:\n"
             )
-            for grp in kicked_from_groups:
+            for grp in manual_kicked_groups:
                 admin_msg += f"   • {grp.name}\n"
             admin_msg += "\n⚠️ Iltimos, userni guruhlarga qayta qo'shing (unban + invite)."
-            
+
             for admin_id in ADMINS:
                 try:
                     await bot.send_message(int(admin_id), admin_msg)
                 except Exception:
                     pass
-        
-        msg += "\n⚠️ Barcha guruhlarga qo'shilgandan keyin vazifa yuborishingiz mumkin.\n"
-        await message.answer(msg)
+
+        if not msg:
+            msg = "⚠️ Guruh holatini tekshirishda muammo yuz berdi. Iltimos qaytadan urinib ko'ring yoki admin bilan bog'laning.\n"
+        else:
+            msg += "\n⚠️ Barcha guruhlarga qo'shilgandan keyin vazifa yuborishingiz mumkin.\n"
+        await message.answer(msg, parse_mode="HTML")
         return
     
     # 1️⃣ Mavzularni olish (barcha kurslar uchun)
@@ -218,7 +312,7 @@ async def _check_group_and_send_topics(message: types.Message, state: FSMContext
             available_topics.append(t)
 
     if not available_topics:
-        task_name_lower = "test" if task_type == "test" else "maxsus topshiriq"
+        task_name_lower = "test" if task_type == "test" else "mock test"
         await message.answer(f"✅ Siz barcha active mavzular uchun {task_name_lower} yuborgansiz!")
         return
 
@@ -227,36 +321,107 @@ async def _check_group_and_send_topics(message: types.Message, state: FSMContext
     for t in available_topics:
         course_code = t["course"]["code"] if t.get("course") else None
         course_name = t.get("course", {}).get("name") if t.get("course") else ("Milliy Sertifikat" if course_code == "milliy_sert" else "Attestatsiya")
-        
+
         if course_code not in topics_by_course:
             topics_by_course[course_code] = {
                 "name": course_name,
                 "topics": []
             }
         topics_by_course[course_code]["topics"].append(t)
-    
-    # Inline keyboard - kurs bo'yicha
-    kb = types.InlineKeyboardMarkup()
-    for course_code, course_data in topics_by_course.items():
-        kb.add(types.InlineKeyboardButton(
-            text=f"📚 {course_data['name']}",
-            callback_data=f"dummy"  # Faqat label
-        ))
-        for t in course_data["topics"]:
-            kb.add(types.InlineKeyboardButton(
-                text=f"  • {t['title']}",
-                callback_data=f"topic_{t['id']}"
-            ))
 
-    await message.answer(f"📚 {task_type} uchun mavzuni tanlang:", reply_markup=kb)
+    # ✨ YANGI: Agar student bir nechta kursda bo'lsa, avval kursni tanlashni so'raymiz —
+    # aks holda bitta kursda mavzular ko'paygani sari ikkinchi kursning mavzulari ro'yxatda pastga tushib ketadi
+    if len(topics_by_course) > 1:
+        await state.update_data(topics_by_course=topics_by_course, task_name=task_name)
+        kb = types.InlineKeyboardMarkup()
+        for course_code, course_data in topics_by_course.items():
+            kb.add(types.InlineKeyboardButton(
+                text=f"📚 {course_data['name']} ({len(course_data['topics'])} ta mavzu)",
+                callback_data=f"taskcourse_{course_code if course_code else 'none'}"
+            ))
+        await message.answer(f"📚 {task_name} uchun avval kursni tanlang:", reply_markup=kb)
+        await TaskState.course_filter.set()
+        return
+
+    # Bitta kursda bo'lsa, to'g'ridan-to'g'ri mavzu ro'yxatini yuboramiz
+    only_course = next(iter(topics_by_course.values()))
+    await message.answer(
+        f"📚 {only_course['name']} — {task_name} uchun mavzuni tanlang:",
+        reply_markup=_build_topic_keyboard(only_course["topics"]),
+    )
     await TaskState.topic.set()
 
 
-# Dummy callback handler - kurs labellarini ignor qilish
-@dp.callback_query_handler(lambda c: c.data == "dummy", state=TaskState.topic)
-async def ignore_dummy_callback(callback: types.CallbackQuery):
-    """Kurs label tugmalarini bosganda hech narsa qilmaslik"""
-    await callback.answer("ℹ️ Iltimos, mavzu tanlang", show_alert=False)
+async def _check_payment_block(course_id: int, telegram_id) -> str | None:
+    """payment_mode='bot' kursda joriy muddat (has_valid_course_access — to'lov
+    yoki admin grace period orqali) amal qilmasa, bloklovchi xabar qaytaradi;
+    aks holda None (ruxsat). Faqat avval chiqarilganlarga emas — hali hech
+    qachon to'lamagan yangi studentlarga ham bab-baravar qo'llanadi."""
+    from asgiref.sync import sync_to_async
+
+    @sync_to_async
+    def _check():
+        from base_app.models import Course, Student
+        from base_app.bot_utils import has_valid_course_access
+        try:
+            course = Course.objects.get(id=course_id)
+        except Course.DoesNotExist:
+            return None
+        if course.payment_mode != 'bot':
+            return None
+        try:
+            student = Student.objects.get(telegram_id=str(telegram_id))
+        except Student.DoesNotExist:
+            return None
+        if not has_valid_course_access(student, course):
+            return course.name
+        return None
+
+    course_name = await _check()
+    if not course_name:
+        return None
+    return (
+        f"❌ To'lov muddati tugagani uchun <b>{course_name}</b> kursida vazifa yubora olmaysiz.\n\n"
+        f"💰 Balans bo'limidan to'lovni davom ettiring, shundan so'ng qaytadan urinib ko'ring."
+    )
+
+
+def _build_topic_keyboard(topics) -> types.InlineKeyboardMarkup:
+    kb = types.InlineKeyboardMarkup()
+    for t in topics:
+        kb.add(types.InlineKeyboardButton(
+            text=t['title'],
+            callback_data=f"topic_{t['id']}"
+        ))
+    return kb
+
+
+@dp.callback_query_handler(lambda c: c.data.startswith("taskcourse_"), state=TaskState.course_filter)
+async def process_course_filter(callback: types.CallbackQuery, state: FSMContext):
+    """Student bir nechta kursda bo'lsa, tanlagan kursi bo'yicha mavzu ro'yxatini ko'rsatish"""
+    raw_course_code = callback.data[len("taskcourse_"):]
+    course_code = None if raw_course_code == 'none' else raw_course_code
+
+    data = await state.get_data()
+    topics_by_course = data.get("topics_by_course", {})
+    task_name = data.get("task_name", "Vazifa")
+
+    course_data = topics_by_course.get(course_code)
+    if not course_data:
+        await callback.answer("❌ Xatolik yuz berdi, qaytadan /test yoki /maxsus buyrug'ini yuboring", show_alert=True)
+        return
+
+    try:
+        await callback.message.edit_reply_markup()
+    except Exception:
+        pass
+
+    await callback.message.answer(
+        f"📚 {course_data['name']} — {task_name} uchun mavzuni tanlang:",
+        reply_markup=_build_topic_keyboard(course_data["topics"]),
+    )
+    await TaskState.topic.set()
+    await callback.answer()
 
 
 @dp.callback_query_handler(lambda c: c.data.startswith("topic_"), state=TaskState.topic)
@@ -264,7 +429,8 @@ async def process_topic(callback: types.CallbackQuery, state: FSMContext):
     topic_id = int(callback.data.split("_")[1])
     data = await state.get_data()
     task_type = data.get("task_type", "test")
-    
+    telegram_id = callback.from_user.id
+
     # Topic dan correct_answers borligini tekshirish
     async with aiohttp.ClientSession() as session:
         async with session.get(f"{API_BASE_URL}/topics/{topic_id}/") as resp:
@@ -272,27 +438,60 @@ async def process_topic(callback: types.CallbackQuery, state: FSMContext):
                 await callback.message.answer("❌ Mavzu topilmadi!")
                 await callback.answer()
                 return
-            
+
             topic = await resp.json()
-            
-            # Mavzuning turi (correct_answers bor bo'lsa test, yo'q bo'lsa maxsus topshiriq)
+
+            # Mavzuning turi (correct_answers bor bo'lsa test, yo'q bo'lsa mock test)
             topic_has_answers = bool(topic.get('correct_answers'))
-    
-    # Agar user test yubormoqchi, lekin mavzu maxsus topshiriq uchun (correct_answers yo'q)
+
+        # 💳 Bot orqali to'lov qilinadigan kursda to'lov muddati tugab, guruh/kanaldan
+        # chiqarilgan bo'lsa (CourseMembership.status='removed_unpaid') — vazifa ham
+        # yubora olmaydi (aks holda guruhdan chiqarilgan bo'lsa ham botga vazifa
+        # yuborishda davom etaveradi).
+        topic_course = topic.get('course') or {}
+        topic_course_id = topic_course.get('id')
+        if topic_course_id:
+            payment_block_msg = await _check_payment_block(topic_course_id, telegram_id)
+            if payment_block_msg:
+                await callback.message.answer(payment_block_msg, parse_mode="HTML")
+                await state.finish()
+                await callback.answer()
+                return
+
+        # ✅ Eski/stale tugma bosilgan bo'lishi mumkin — student bu mavzuni
+        # shu task_type uchun allaqachon topshirganini qayta tekshiramiz
+        # (unique_together xatosini oldindan ushlab, tushunarli xabar beramiz)
+        async with session.get(f"{API_BASE_URL}/tasks/?student_id={telegram_id}") as resp:
+            submitted_tasks = await resp.json() if resp.status == 200 else []
+
+    already_submitted = any(
+        t.get("topic", {}).get("id") == topic_id and t.get("task_type") == task_type
+        for t in submitted_tasks
+    )
+    if already_submitted:
+        task_name_lower = "test" if task_type == "test" else "mock test"
+        await callback.message.answer(
+            f"✅ Siz bu mavzu uchun {task_name_lower} allaqachon topshirgansiz!\n\n"
+            f"Qayta topshirish kerak bo'lsa, admin bilan bog'laning."
+        )
+        await state.finish()
+        await callback.answer()
+        return
+
+    # Agar user test yubormoqchi, lekin mavzu mock test uchun (correct_answers yo'q)
     if task_type == "test" and not topic_has_answers:
         await callback.message.answer(
             "❌ Bu mavzu test uchun emas!\n\n"
-            "📋 Bu mavzu maxsus topshiriq uchun.\n"
-            "Iltimos, '📋 Maxsus topshiriq yuborish' tugmasini bosing."
+            "📋 Bu mavzu mock test uchun. Topshirish uchun admin bilan bog'laning."
         )
         await state.finish()
         await callback.answer()
         return
     
-    # Agar user maxsus topshiriq yubormoqchi, lekin mavzu test uchun (correct_answers bor)
+    # Agar user mock test yubormoqchi, lekin mavzu test uchun (correct_answers bor)
     if task_type == "assignment" and topic_has_answers:
         await callback.message.answer(
-            "❌ Bu mavzu maxsus topshiriq uchun emas!\n\n"
+            "❌ Bu mavzu mock test uchun emas!\n\n"
             "📝 Bu mavzu test uchun.\n"
             "Iltimos, '📝 Test yuborish' tugmasini bosing."
         )
@@ -334,9 +533,9 @@ async def process_test_answers(message: types.Message, state: FSMContext):
     data = await state.get_data()
     task_type = data.get("task_type", "test")
     
-    # Agar maxsus topshiriq bo'lsa, text qabul qilmaymiz
+    # Agar mock test bo'lsa, text qabul qilmaymiz
     if task_type != "test":
-        await message.answer("❌ Maxsus topshiriq uchun fayl yuboring!")
+        await message.answer("❌ Mock test uchun fayl yuboring!")
         return
     
     topic_id = data["topic_id"]
@@ -462,22 +661,18 @@ async def process_test_answers(message: types.Message, state: FSMContext):
         
         # Deadline tekshiruvi va show_detailed_results maydonini tekshirish
         deadline_passed = False
-        show_detailed = False  # Default: yashirin
-        
+        # Admin belgilagan show_detailed_results har doim hisobga olinadi
+        show_detailed = bool(current_topic.get('show_detailed_results', False))
+
         if current_topic.get('deadline'):
             from datetime import datetime
             deadline_str = current_topic['deadline']
             deadline_dt = datetime.fromisoformat(deadline_str.replace('Z', '+00:00'))
             current_dt = datetime.now(deadline_dt.tzinfo)
-            
+
             if current_dt > deadline_dt:
                 deadline_passed = True
                 show_detailed = True  # Deadline o'tgan - batafsil ko'rsatamiz
-            else:
-                show_detailed = False  # Deadline o'tmagan - javoblar yashirin
-        else:
-            # Deadline yo'q - show_detailed_results maydoniga qaraymiz
-            show_detailed = current_topic.get('show_detailed_results', False)
         
         if show_detailed:
             # Batafsil natijalarni ko'rsatish (har bir savol uchun)
@@ -517,9 +712,71 @@ async def process_test_answers(message: types.Message, state: FSMContext):
             # 80% ball berish
             final_grade = int(correct_count * 0.8)
             result_text += f"\n\n⏰ Deadline o'tgan! Ball 80% ga tushirildi: {final_grade}/{total_count}"
-        
+
+        # Markaziy reytingga yig'iladigan ball (test uchun 5 + har to'g'ri 1 ball).
+        # matematikapro.uz BallSozlama bilan mos (ms_test/vazifa_bot: base 5, per 1).
+        yigilgan_ball = 5 + final_grade
+        result_text += f"\n🏆 Yig'ilgan ball: +{yigilgan_ball} (test uchun 5 + {final_grade} ta to'g'ri)"
+
         await message.answer(result_text, reply_markup=await build_vazifa_keyboard(message.from_user.id))
-        
+
+        # 50-savolli attestatsiya testlari uchun mavzuli tahlil PDF
+        if total_count == 50:
+            try:
+                from utils.attestatsiya_pdf_client import fetch_attestatsiya_pdf
+                from aiogram.types import InputFile
+                from io import BytesIO
+
+                answers_map = {}
+                correct_map = {}
+                for i in range(total_count):
+                    key = str(i + 1)
+                    answers_map[key] = student_answers_list[i]
+                    correct_list = correct_answers_list[i]
+                    if len(correct_list) == 1:
+                        correct_map[key] = correct_list[0]
+                    else:
+                        correct_map[key] = list(correct_list)
+
+                full_name_user = (message.from_user.full_name or "").strip() or f"telegram_id {message.from_user.id}"
+                topic_title = current_topic.get("title") or f"Test {test_code}"
+
+                # Foydalanuvchining oxirgi 2 ta 50-savolli natijasi — progression uchun
+                from utils.attestatsiya_pdf_client import fetch_recent_history
+                history_prev = await fetch_recent_history(
+                    telegram_id=message.from_user.id,
+                    current_topic_id=topic_id,
+                    limit=4,
+                )
+                # eski→yangi, joriy oxirida
+                history_full = history_prev + [{
+                    "test_name": topic_title,
+                    "yechilgan_at": None,   # server datetime.now() qo\'yadi
+                    "answers_map": answers_map,
+                    "correct_map": correct_map,
+                }]
+
+                pdf_bytes = await fetch_attestatsiya_pdf(
+                    full_name=full_name_user,
+                    test_name=topic_title,
+                    answers_map=answers_map,
+                    correct_map=correct_map,
+                    history=history_full if len(history_full) >= 2 else None,
+                )
+                if pdf_bytes:
+                    buf = BytesIO(pdf_bytes)
+                    buf.name = f"attestatsiya_{test_code}.pdf"
+                    await bot.send_document(
+                        message.chat.id,
+                        InputFile(buf, filename=buf.name),
+                        caption=(
+                            "📊 Mavzuli tahlil hisoboti\n"
+                            "35 ta matematika mavzusi bo‘yicha to‘liq tahlil."
+                        ),
+                    )
+            except Exception as _e:
+                print(f"attestatsiya PDF xatoligi: {_e}")
+
         # DBga saqlash - grade qismiga to'g'ri javoblar soni (yoki 80% agar deadline o'tgan bo'lsa)
         # course_type ni yubormaymiz, backend topic.course dan oladi
         # ✅ IMPORTANT: test_answers faqat javoblar bo'lishi kerak (test_code-javoblar emas!)
@@ -593,7 +850,7 @@ def _finish_assignment_kb() -> InlineKeyboardMarkup:
     return kb
 
 
-# Maxsus topshiriq uchun fayl(lar) qabul qilish (bir nechtasi to'planib, "Yakunlash" bosilganda birga yuboriladi)
+# Mock test uchun fayl(lar) qabul qilish (bir nechtasi to'planib, "Yakunlash" bosilganda birga yuboriladi)
 @dp.message_handler(content_types=["document", "photo"], state=TaskState.file)
 async def process_file(message: types.Message, state: FSMContext):
     data = await state.get_data()
@@ -671,11 +928,11 @@ async def finish_assignment(callback: types.CallbackQuery, state: FSMContext):
 
                 # ✅ Studentga javob
                 await callback.message.answer(
-                    f"✅ 📋 Maxsus topshiriq yuborildi! ({len(collected)} ta fayl)",
+                    f"✅ 📋 Mock test yuborildi! ({len(collected)} ta fayl)",
                     reply_markup=await build_vazifa_keyboard(callback.from_user.id)
                 )
 
-                # ✅ Admin uchun inline keyboard (faqat maxsus topshiriq uchun)
+                # ✅ Admin uchun inline keyboard (faqat mock test uchun)
                 kb = InlineKeyboardMarkup(row_width=3)
                 kb.add(
                     InlineKeyboardButton("3️⃣", callback_data=f"grade_{task_id}_3"),
@@ -684,27 +941,22 @@ async def finish_assignment(callback: types.CallbackQuery, state: FSMContext):
                 )
 
                 caption = (
-                    f"📋 Yangi maxsus topshiriq!\n\n"
+                    f"📋 Yangi mock test!\n\n"
                     f"👤 Student: {student_name}\n"
                     f"👥 Guruh: {group_name}\n"
                     f"📚 Mavzu: {topic_title}\n"
                     f"📎 Fayllar soni: {len(collected)}\n"
                 )
 
-                # ✨ Topic'dan course ma'lumotlarini olamiz va course adminiga yuboramiz
+                # ✨ Topic'dan course ma'lumotlarini olamiz — faqat o'sha kurs adminiga yuboramiz
                 topic_data = resp_data["topic"]
                 course_admin_id = None
-
-                # Agar topic.course mavjud bo'lsa, course adminini olamiz
                 if topic_data.get("course"):
                     course_admin_id = topic_data["course"].get("admin_telegram_id")
 
-                if not course_admin_id:
-                    course_admin_id = ATTESTATSIYA_ADMIN
-
-                # Adminlarga ham yuboramiz (barcha adminlar ko'rishi uchun)
-                admins_to_notify = [course_admin_id] + ADMINS
-                admins_to_notify = list(set(admins_to_notify))  # Dublikatlarni olib tashlash
+                # Kursga admin biriktirilgan bo'lsa — faqat o'sha admin oladi;
+                # bo'lmasa — xavfsizlik uchun barcha superadminlarga (ADMINS) yuboriladi
+                admins_to_notify = [str(course_admin_id)] if course_admin_id else list(ADMINS)
 
                 photos = [f for f in collected if f["type"] == "photo"]
                 documents = [f for f in collected if f["type"] == "document"]
@@ -752,8 +1004,9 @@ async def finish_assignment(callback: types.CallbackQuery, state: FSMContext):
 
 
 # --- ADMIN TEST QO'SHISH ---
-@dp.message_handler(IsPrivate(), Command("addtest"), user_id=ADMINS)
-async def admin_add_test_start(message: types.Message, state: FSMContext):
+@dp.message_handler(IsPrivate(), IsAnyAdmin(), Command("addtest"))
+async def admin_add_test_start(message: types.Message, state: FSMContext, telegram_id=None):
+    telegram_id = telegram_id if telegram_id is not None else message.from_user.id
     try:
         await state.finish()
     except Exception:
@@ -761,6 +1014,9 @@ async def admin_add_test_start(message: types.Message, state: FSMContext):
     async with aiohttp.ClientSession() as session:
         async with session.get(f"{API_BASE_URL}/courses/") as resp:
             courses = await resp.json()
+    course_ids = await get_admin_course_ids(telegram_id)
+    if course_ids is not None:
+        courses = [c for c in courses if c["id"] in course_ids]
     if not courses:
         await message.answer("❌ Kurslar topilmadi.")
         return
@@ -773,6 +1029,9 @@ async def admin_add_test_start(message: types.Message, state: FSMContext):
 @dp.callback_query_handler(lambda c: c.data.startswith("addtest_course_"), state="addtest_course")
 async def admin_add_test_course(callback: types.CallbackQuery, state: FSMContext):
     course_id = int(callback.data.split("_")[-1])
+    if not await is_course_admin_id(callback.from_user.id, course_id):
+        await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
+        return
     await state.update_data(course_id=course_id)
     async with aiohttp.ClientSession() as session:
         async with session.get(f"{API_BASE_URL}/topics/?all=1&course_id={course_id}") as resp:
@@ -797,7 +1056,7 @@ async def admin_add_test_topic(callback: types.CallbackQuery, state: FSMContext)
     await state.set_state("addtest_code")
     await callback.answer()
 
-@dp.message_handler(IsPrivate(), state="addtest_code", user_id=ADMINS)
+@dp.message_handler(IsPrivate(), IsAnyAdmin(), state="addtest_code")
 async def admin_add_test_code(message: types.Message, state: FSMContext):
     test_code = message.text.strip()
     data = await state.get_data()
@@ -853,7 +1112,7 @@ async def admin_add_test_code(message: types.Message, state: FSMContext):
     )
     await state.set_state("addtest_answer")
 
-@dp.message_handler(IsPrivate(), state="addtest_answer", user_id=ADMINS)
+@dp.message_handler(IsPrivate(), IsAnyAdmin(), state="addtest_answer")
 async def admin_add_test_answer(message: types.Message, state: FSMContext):
     data = await state.get_data()
     topic_id = data["topic_id"]

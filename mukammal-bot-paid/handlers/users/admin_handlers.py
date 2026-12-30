@@ -1,6 +1,9 @@
 """
 Admin-specific handlers: topic management, grading
 """
+import asyncio
+import html
+from django.db import close_old_connections
 from aiogram import types
 import aiohttp
 from django.db.models import F as models_F
@@ -19,7 +22,7 @@ from states.grp_test_state import GrpTestState
 from states.settings_state import SettingsState
 from utils.scheduler_instance import (
     JOB_LABELS, DAY_LABELS, DAY_ORDER, DEFAULT_SCHEDULE,
-    days_str_to_label, apply_job, remove_job,
+    days_str_to_label, reapply_job_key,
 )
 
 MONTH_NAMES_UZ = {
@@ -27,6 +30,16 @@ MONTH_NAMES_UZ = {
     5: "May", 6: "Iyun", 7: "Iyul", 8: "Avgust",
     9: "Sentabr", 10: "Oktabr", 11: "Noyabr", 12: "Dekabr",
 }
+
+
+def _format_test_summary_line(summary: dict) -> str:
+    """{'count', 'first_title', 'last_title'} -> caption uchun bitta qator matn."""
+    count = summary['count']
+    if count == 0:
+        return "🧪 0 ta test hisoblandi"
+    if count == 1 or summary['first_title'] == summary['last_title']:
+        return f"🧪 {count} ta test hisoblandi ({summary['first_title']})"
+    return f"🧪 {count} ta test hisoblandi ({summary['first_title']} — {summary['last_title']})"
 
 
 async def _get_coin_months(course_id: int, student_ids=None):
@@ -58,6 +71,11 @@ def _build_month_kb(months: list, gen_prefix: str, back_cb: str) -> InlineKeyboa
     kb.add(InlineKeyboardButton("🔙 Orqaga", callback_data=back_cb))
     return kb
 from filters.is_private import IsPrivate
+from filters.is_any_admin import IsAnyAdmin
+from utils.permissions import is_any_admin, is_superadmin, is_course_admin_id
+from utils.admin_courses import (
+    resolve_course_selection, build_course_kb, get_course_recipients, get_admin_course_ids,
+)
 
 
 # --- Baho qo'yish ---
@@ -135,7 +153,7 @@ async def set_grade(callback: types.CallbackQuery):
                 await callback.answer("❌ Xatolik yuz berdi", show_alert=True)
 
 
-@dp.message_handler(IsPrivate(), commands=["topics"], user_id=ADMINS)
+@dp.message_handler(IsPrivate(), IsAnyAdmin(), commands=["topics"])
 async def show_all_topics(message: types.Message):
     import html
     from base_app.models import Topic
@@ -178,7 +196,7 @@ async def show_all_topics(message: types.Message):
     await message.answer(text, parse_mode="HTML")
 
 
-@dp.message_handler(IsPrivate(), commands=["activate"], user_id=ADMINS)
+@dp.message_handler(IsPrivate(), IsAnyAdmin(), commands=["activate"])
 async def activate_topic(message: types.Message):
     from base_app.models import Topic, Student, Group
 
@@ -257,8 +275,8 @@ async def activate_topic(message: types.Message):
 
 
 # --- Barcha userlarga xabar yuborish ---
-@dp.message_handler(IsPrivate(), commands=["broadcast"], user_id=ADMINS)
-@dp.message_handler(IsPrivate(), lambda msg: msg.text == "📢 Broadcast", user_id=ADMINS)
+@dp.message_handler(IsPrivate(), IsAnyAdmin(), commands=["broadcast"])
+@dp.message_handler(IsPrivate(), IsAnyAdmin(), lambda msg: msg.text == "📢 Broadcast")
 async def start_broadcast(message: types.Message, state: FSMContext):
     """Admin broadcast jarayonini boshlaydi — avval auditoriya so'raladi"""
     await state.update_data(
@@ -324,7 +342,7 @@ async def _build_group_selection_keyboard(groups, selected_groups):
 @dp.callback_query_handler(lambda c: c.data == "broadcast_audience_all", state=BroadcastState.waiting_for_audience_type)
 async def broadcast_audience_all(callback: types.CallbackQuery, state: FSMContext):
     """'Hammaga' tanlandi — to'g'ridan-to'g'ri guruh tanlash ekraniga o'tamiz"""
-    if str(callback.from_user.id) not in ADMINS:
+    if not await is_any_admin(callback.from_user.id):
         await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
         return
 
@@ -403,7 +421,7 @@ async def _build_sessions_page(page: int):
 @dp.callback_query_handler(lambda c: c.data == "broadcast_audience_absent", state=BroadcastState.waiting_for_audience_type)
 async def broadcast_audience_absent(callback: types.CallbackQuery, state: FSMContext):
     """'Davomat qilmaganlarga' tanlandi — sessiyalar ro'yxatini (sahifalab) ko'rsatamiz"""
-    if str(callback.from_user.id) not in ADMINS:
+    if not await is_any_admin(callback.from_user.id):
         await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
         return
 
@@ -421,7 +439,7 @@ async def broadcast_audience_absent(callback: types.CallbackQuery, state: FSMCon
 @dp.callback_query_handler(lambda c: c.data.startswith("broadcast_sessions_page:"), state=BroadcastState.waiting_for_session_selection)
 async def broadcast_sessions_page(callback: types.CallbackQuery, state: FSMContext):
     """Sessiyalar ro'yxatida sahifa almashtirish"""
-    if str(callback.from_user.id) not in ADMINS:
+    if not await is_any_admin(callback.from_user.id):
         await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
         return
 
@@ -444,7 +462,7 @@ async def broadcast_sessions_noop(callback: types.CallbackQuery):
 @dp.callback_query_handler(lambda c: c.data.startswith("broadcast_session_"), state=BroadcastState.waiting_for_session_selection)
 async def broadcast_session_select(callback: types.CallbackQuery, state: FSMContext):
     """Sessiya tanlandi — endi qaysi guruh shu darsga qatnashishi kerakligini so'raymiz"""
-    if str(callback.from_user.id) not in ADMINS:
+    if not await is_any_admin(callback.from_user.id):
         await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
         return
 
@@ -483,7 +501,7 @@ async def broadcast_session_select(callback: types.CallbackQuery, state: FSMCont
 @dp.callback_query_handler(lambda c: c.data.startswith("broadcast_toggle_"), state=BroadcastState.waiting_for_group_selection)
 async def toggle_group_selection(callback: types.CallbackQuery, state: FSMContext):
     """Guruhni tanlash/bekor qilish (toggle)"""
-    if str(callback.from_user.id) not in ADMINS:
+    if not await is_any_admin(callback.from_user.id):
         await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
         return
     
@@ -546,7 +564,7 @@ async def toggle_group_selection(callback: types.CallbackQuery, state: FSMContex
 @dp.callback_query_handler(lambda c: c.data == "broadcast_select_all", state=BroadcastState.waiting_for_group_selection)
 async def select_all_groups(callback: types.CallbackQuery, state: FSMContext):
     """Barcha guruhlarni tanlash/bekor qilish"""
-    if str(callback.from_user.id) not in ADMINS:
+    if not await is_any_admin(callback.from_user.id):
         await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
         return
     
@@ -662,7 +680,7 @@ async def _resolve_broadcast_targets(data):
 @dp.callback_query_handler(lambda c: c.data == "broadcast_groups_confirm", state=BroadcastState.waiting_for_group_selection)
 async def broadcast_groups_confirm(callback: types.CallbackQuery, state: FSMContext):
     """Guruh(lar) tanlandi — endi xabar matnini so'raymiz"""
-    if str(callback.from_user.id) not in ADMINS:
+    if not await is_any_admin(callback.from_user.id):
         await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
         return
 
@@ -747,7 +765,7 @@ async def process_broadcast_message(message: types.Message, state: FSMContext):
     await state.finish()
 
 
-@dp.message_handler(IsPrivate(), commands=["cancel"], state="*", user_id=ADMINS)
+@dp.message_handler(IsPrivate(), IsAnyAdmin(), commands=["cancel"], state="*")
 async def cancel_broadcast(message: types.Message, state: FSMContext):
     """Broadcast jarayonini bekor qilish"""
     current_state = await state.get_state()
@@ -763,9 +781,13 @@ async def cancel_broadcast(message: types.Message, state: FSMContext):
 
 
 # --- ADMIN PANEL ---
-@dp.message_handler(IsPrivate(), commands=["admin"], user_id=ADMINS)
-async def admin_panel(message: types.Message):
+@dp.message_handler(IsPrivate(), IsAnyAdmin(), commands=["admin"])
+async def admin_panel(message: types.Message, telegram_id=None):
     """Admin panel — barcha buyruqlar inline tugmalar orqali"""
+    # Diqqat: bu funksiya admin_back_handler orqali callback.message bilan ham
+    # chaqiriladi — o'shanda message.from_user bot bo'ladi, shuning uchun
+    # haqiqiy foydalanuvchi ID sini alohida uzatish kerak.
+    telegram_id = telegram_id if telegram_id is not None else message.from_user.id
     kb = InlineKeyboardMarkup(row_width=2)
     kb.add(
         InlineKeyboardButton("➕ Mavzu qo'shish\nYangi mavzu yaratish", callback_data="admin_menu_add_topic"),
@@ -775,10 +797,11 @@ async def admin_panel(message: types.Message):
         InlineKeyboardButton("📋 Barcha mavzular\nRo'yxat va holat", callback_data="admin_menu_topics"),
         InlineKeyboardButton("🧪 Test qo'shish\nMavzuga test biriktirish", callback_data="admin_menu_addtest"),
     )
-    kb.add(
-        InlineKeyboardButton("➕ Kurs qo'shish\nYangi kurs yaratish", callback_data="admin_menu_add_course"),
-        InlineKeyboardButton("📚 Kurslarni boshqarish\nNomini o'zgartirish, o'chirish", callback_data="admin_menu_manage_courses"),
-    )
+    if is_superadmin(telegram_id):
+        kb.add(
+            InlineKeyboardButton("➕ Kurs qo'shish\nYangi kurs yaratish", callback_data="admin_menu_add_course"),
+            InlineKeyboardButton("📚 Kurslarni boshqarish\nNomini o'zgartirish, o'chirish", callback_data="admin_menu_manage_courses"),
+        )
     kb.add(
         InlineKeyboardButton("👥 Guruhlarni boshqarish\nQo'shish, tahrirlash, o'chirish", callback_data="admin_menu_manage_groups"),
     )
@@ -786,27 +809,51 @@ async def admin_panel(message: types.Message):
         InlineKeyboardButton("📢 Broadcast\nBarcha foydalanuvchilarga xabar", callback_data="admin_menu_broadcast"),
         InlineKeyboardButton("📊 Test statistikasi\nTopshiriqlar soni va foizi", callback_data="stats:1:all"),
     )
-    kb.add(
-        InlineKeyboardButton("📁 Hisobotlar\nPDF yuklab olish", callback_data="admin_menu_reports"),
-        InlineKeyboardButton("📊 O'tgan natijalar\nOldingi test natijalari", callback_data="admin_menu_past_results"),
-    )
-    kb.add(
-        InlineKeyboardButton("⏰ Deadline natijalari\nMuddati tugagan testlar", callback_data="admin_menu_deadline_results"),
-        InlineKeyboardButton("📅 Davomat sessiyasi\nDars uchun kod ochish", callback_data="admin_menu_attendance"),
-    )
-    kb.add(
-        InlineKeyboardButton("⚙️ Sozlamalar\nSchedule va haftalik PDF", callback_data="admin_menu_settings"),
-    )
+    if is_superadmin(telegram_id):
+        kb.add(
+            InlineKeyboardButton("📁 Hisobotlar\nPDF yuklab olish", callback_data="admin_menu_reports"),
+            InlineKeyboardButton("📊 O'tgan natijalar\nOldingi test natijalari", callback_data="admin_menu_past_results"),
+        )
+        kb.add(
+            InlineKeyboardButton("⏰ Deadline natijalari\nMuddati tugagan testlar", callback_data="admin_menu_deadline_results"),
+            InlineKeyboardButton("📅 Davomat sessiyasi\nDars uchun kod ochish", callback_data="admin_menu_attendance"),
+        )
+    else:
+        kb.add(
+            InlineKeyboardButton("📁 Hisobotlar\nPDF yuklab olish", callback_data="admin_menu_reports"),
+            InlineKeyboardButton("📅 Davomat sessiyasi\nDars uchun kod ochish", callback_data="admin_menu_attendance"),
+        )
+    if is_superadmin(telegram_id):
+        kb.add(
+            InlineKeyboardButton("⚙️ Sozlamalar\nSchedule va haftalik PDF", callback_data="admin_menu_settings"),
+            InlineKeyboardButton("👤 Xodimlar\nPanel uchun Telegram bog'lash", callback_data="admin_menu_staff"),
+        )
+        kb.add(
+            InlineKeyboardButton("📡 Guruh va kanallar\nA'zolar soni, bot admin", callback_data="admtool:chats"),
+            InlineKeyboardButton("📖 Bonus kitoblar\nYuborish va tasdiq", callback_data="admtool:books"),
+        )
+        kb.add(
+            InlineKeyboardButton("📋 Talabalar holati\nQo'ng'iroq bosqichlari", callback_data="admtool:st"),
+        )
+    else:
+        kb.add(
+            InlineKeyboardButton("⚙️ Sozlamalar\nSchedule va haftalik PDF", callback_data="admin_menu_settings"),
+        )
     await message.answer("👨‍💼 <b>Admin panel</b>\n\nKerakli amalni tanlang:", reply_markup=kb, parse_mode="HTML")
 
 
 @dp.callback_query_handler(lambda c: c.data.startswith("admin_menu_"))
 async def admin_menu_dispatch(callback: types.CallbackQuery, state: FSMContext):
-    if str(callback.from_user.id) not in ADMINS:
+    if not await is_any_admin(callback.from_user.id):
         await callback.answer("❌ Ruxsat yo'q.", show_alert=True)
         return
 
     action = callback.data  # admin_menu_xxx
+
+    # Kurs yaratish/boshqarish — faqat superadmin
+    if action in ("admin_menu_add_course", "admin_menu_manage_courses") and not is_superadmin(callback.from_user.id):
+        await callback.answer("❌ Ruxsat yo'q.", show_alert=True)
+        return
 
     # Hisobotlar submenyusi — message o'chirilmaydi, edit_text ishlatiladi
     if action == "admin_menu_reports":
@@ -825,37 +872,51 @@ async def admin_menu_dispatch(callback: types.CallbackQuery, state: FSMContext):
         await settings_menu(callback)
         return
 
+    if action == "admin_menu_staff":
+        if not is_superadmin(callback.from_user.id):
+            await callback.answer("❌ Ruxsat yo'q.", show_alert=True)
+            return
+        from handlers.users.staff_panel import staff_menu
+        await staff_menu(callback)
+        return
+
     await callback.message.delete()
 
     if action == "admin_menu_add_topic":
-        await add_topic_start(callback.message)
+        await add_topic_start(callback.message, state, telegram_id=callback.from_user.id)
     elif action == "admin_menu_add_course":
         await add_course_start(callback.message)
     elif action == "admin_menu_manage_courses":
         await manage_courses_start(callback.message)
     elif action == "admin_menu_manage_groups":
         from handlers.users.group_handlers import manage_groups_start
-        await manage_groups_start(callback.message)
+        await manage_groups_start(callback.message, telegram_id=callback.from_user.id)
     elif action == "admin_menu_update_answers":
-        await update_test_answers_start(callback.message)
+        await update_test_answers_start(callback.message, telegram_id=callback.from_user.id)
     elif action == "admin_menu_broadcast":
         await start_broadcast(callback.message, state)
     elif action == "admin_menu_topics":
         await show_all_topics(callback.message)
     elif action == "admin_menu_addtest":
         from handlers.users.task_handlers import admin_add_test_start
-        await admin_add_test_start(callback.message, state)
+        await admin_add_test_start(callback.message, state, telegram_id=callback.from_user.id)
     elif action == "admin_menu_past_results":
-        from handlers.users.task_handlers import admin_send_past_results
-        await admin_send_past_results(callback.message, state)
+        if not is_superadmin(callback.from_user.id):
+            await callback.message.answer("❌ Ruxsat yo'q.")
+        else:
+            from handlers.users.task_handlers import admin_send_past_results
+            await admin_send_past_results(callback.message, state)
     elif action == "admin_menu_deadline_results":
-        from handlers.users.scheduled_tasks import send_deadline_results
-        await callback.message.answer("⏳ Deadline natijalari yuborilmoqda...")
-        try:
-            await send_deadline_results()
-            await callback.message.answer("✅ Deadline natijalari yuborildi!")
-        except Exception as e:
-            await callback.message.answer(f"❌ Xatolik: {str(e)[:200]}")
+        if not is_superadmin(callback.from_user.id):
+            await callback.message.answer("❌ Ruxsat yo'q.")
+        else:
+            from handlers.users.scheduled_tasks import send_deadline_results
+            await callback.message.answer("⏳ Deadline natijalari yuborilmoqda...")
+            try:
+                await send_deadline_results()
+                await callback.message.answer("✅ Deadline natijalari yuborildi!")
+            except Exception as e:
+                await callback.message.answer(f"❌ Xatolik: {str(e)[:200]}")
     elif action == "admin_menu_attendance":
         from handlers.users.attendance_handler import _open_attendance_session
         await _open_attendance_session(callback.message.chat.id)
@@ -866,16 +927,22 @@ async def admin_menu_dispatch(callback: types.CallbackQuery, state: FSMContext):
 # --- TEST STATISTIKASI ---
 PAGE_SIZE = 8
 
-async def _build_stats_message(page: int, course_filter: str):
+async def _build_stats_message(page: int, course_filter: str, telegram_id=None):
     """Statistika xabari va keyboardini yaratadi. (page 1-based, course_filter: 'all' yoki course.id)"""
     from base_app.models import Task, Course
     from django.db.models import Count
 
     # Kurslarni olamiz (filter tugmalari uchun — faol va nofaol)
     courses = await sync_to_async(list)(Course.objects.all().order_by('-is_active', 'name'))
+    course_ids = await get_admin_course_ids(telegram_id) if telegram_id is not None else None
+    if course_ids is not None:
+        courses = [c for c in courses if c.id in course_ids]
 
     # Asosiy query
     qs = Task.objects.filter(task_type='test').exclude(test_code__isnull=True).exclude(test_code='')
+
+    if course_ids is not None:
+        qs = qs.filter(topic__course_id__in=course_ids)
 
     if course_filter != 'all':
         try:
@@ -945,7 +1012,7 @@ async def _build_stats_message(page: int, course_filter: str):
 
 @dp.callback_query_handler(lambda c: c.data.startswith("stats:") or c.data == "stats_noop")
 async def stats_handler(callback: types.CallbackQuery):
-    if str(callback.from_user.id) not in ADMINS:
+    if not await is_any_admin(callback.from_user.id):
         await callback.answer("❌ Ruxsat yo'q.", show_alert=True)
         return
 
@@ -954,7 +1021,7 @@ async def stats_handler(callback: types.CallbackQuery):
         return
 
     _, page_str, course_filter = callback.data.split(":", 2)
-    text, kb = await _build_stats_message(int(page_str), course_filter)
+    text, kb = await _build_stats_message(int(page_str), course_filter, callback.from_user.id)
 
     try:
         await callback.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
@@ -966,17 +1033,17 @@ async def stats_handler(callback: types.CallbackQuery):
 
 @dp.callback_query_handler(lambda c: c.data == "admin_back")
 async def admin_back_handler(callback: types.CallbackQuery):
-    if str(callback.from_user.id) not in ADMINS:
+    if not await is_any_admin(callback.from_user.id):
         await callback.answer()
         return
     await callback.message.delete()
-    await admin_panel(callback.message)
+    await admin_panel(callback.message, telegram_id=callback.from_user.id)
     await callback.answer()
 
 
 @dp.callback_query_handler(lambda c: c.data == "admin_menu_reports")
 async def reports_submenu_back(callback: types.CallbackQuery):
-    if str(callback.from_user.id) not in ADMINS:
+    if not await is_any_admin(callback.from_user.id):
         await callback.answer()
         return
     await reports_submenu(callback)
@@ -985,15 +1052,17 @@ async def reports_submenu_back(callback: types.CallbackQuery):
 # --- HISOBOTLAR SUBMENYUSI ---
 
 async def reports_submenu(callback: types.CallbackQuery):
-    if str(callback.from_user.id) not in ADMINS:
+    if not await is_any_admin(callback.from_user.id):
         await callback.answer("❌ Ruxsat yo'q.", show_alert=True)
         return
     kb = InlineKeyboardMarkup(row_width=1)
     kb.add(
         InlineKeyboardButton("📄 Attestat PDF (50-savollik)", callback_data="reports_attestat"),
+        InlineKeyboardButton("📊 Birlashtirilgan PDF (vazifa+sayt+bot)", callback_data="reports_merged"),
         InlineKeyboardButton("👥 Guruh natijalari PDF", callback_data="reports_group_test"),
         InlineKeyboardButton("🏆 Reyting PDF — Umumiy", callback_data="reports_coin_all"),
         InlineKeyboardButton("🏆 Reyting PDF — Guruh bo'yicha", callback_data="reports_coin_group"),
+        InlineKeyboardButton("🕵 Haqiqiy reyting (shubha tekshirilgan)", callback_data="reports_adj_rating"),
         InlineKeyboardButton("🔙 Orqaga", callback_data="admin_back"),
     )
     await callback.message.edit_text(
@@ -1003,9 +1072,27 @@ async def reports_submenu(callback: types.CallbackQuery):
     await callback.answer()
 
 
-@dp.callback_query_handler(lambda c: c.data.startswith("reports_"))
+@dp.callback_query_handler(lambda c: c.data == "reports_adj_rating")
+async def reports_adj_rating(callback: types.CallbackQuery):
+    """Hisobotlar → shubhali tezlikda yechilgan testlar chegirilgan ('haqiqiy')
+    ball reytingi. Markaziy ball tizimi (unified) — kurs tanlash menyusi
+    rating_handler.py'dagi mavjud oqimdan qayta ishlatiladi."""
+    if not await is_any_admin(callback.from_user.id):
+        await callback.answer("❌ Ruxsat yo'q.", show_alert=True)
+        return
+    from handlers.users.rating_handler import _show_admin_rating_menu
+    await callback.answer()
+    await _show_admin_rating_menu(callback.message, telegram_id=callback.from_user.id)
+
+
+# reports_merged — alohida handler'da ishlanadi (merged_report_handlers.py).
+# Bu dispatcher uni tegmaydi (filter list'da yo'q).
+@dp.callback_query_handler(lambda c: c.data in {
+    "reports_attestat", "reports_group_test",
+    "reports_coin_all", "reports_coin_group",
+})
 async def reports_dispatch(callback: types.CallbackQuery):
-    if str(callback.from_user.id) not in ADMINS:
+    if not await is_any_admin(callback.from_user.id):
         await callback.answer("❌ Ruxsat yo'q.", show_alert=True)
         return
     action = callback.data
@@ -1024,6 +1111,9 @@ async def reports_dispatch(callback: types.CallbackQuery):
 async def grp_test_select_course(callback: types.CallbackQuery):
     from base_app.models import Course
     courses = await sync_to_async(list)(Course.objects.all().order_by('-is_active', 'name'))
+    course_ids = await get_admin_course_ids(callback.from_user.id)
+    if course_ids is not None:
+        courses = [c for c in courses if c.id in course_ids]
     if not courses:
         await callback.answer("❌ Kurslar yo'q.", show_alert=True)
         return
@@ -1041,10 +1131,10 @@ async def grp_test_select_course(callback: types.CallbackQuery):
 
 @dp.callback_query_handler(lambda c: c.data.startswith("grp_test_course_"))
 async def grp_test_select_group(callback: types.CallbackQuery):
-    if str(callback.from_user.id) not in ADMINS:
+    course_id = int(callback.data.split("_")[3])
+    if not await is_course_admin_id(callback.from_user.id, course_id):
         await callback.answer("❌ Ruxsat yo'q.", show_alert=True)
         return
-    course_id = int(callback.data.split("_")[3])
     from base_app.models import Group
     groups = await sync_to_async(list)(
         Group.objects.filter(course_id=course_id).prefetch_related('enrolled_students').order_by('name')
@@ -1067,13 +1157,14 @@ async def grp_test_select_group(callback: types.CallbackQuery):
 
 @dp.callback_query_handler(lambda c: c.data.startswith("grp_test_grp_"))
 async def grp_test_init_topic_select(callback: types.CallbackQuery, state: FSMContext):
-    if str(callback.from_user.id) not in ADMINS:
-        await callback.answer("❌ Ruxsat yo'q.", show_alert=True)
-        return
     # format: grp_test_grp_{course_id}_{group_id}  (group_id=0 → barcha)
     parts = callback.data.split("_")
     course_id = int(parts[3])
     group_id = int(parts[4])
+
+    if not await is_course_admin_id(callback.from_user.id, course_id):
+        await callback.answer("❌ Ruxsat yo'q.", show_alert=True)
+        return
 
     from base_app.models import Topic, Group
     topics = await sync_to_async(list)(
@@ -1162,7 +1253,7 @@ async def _grp_refresh_topic_msg(callback: types.CallbackQuery, state: FSMContex
 
 @dp.callback_query_handler(lambda c: c.data.startswith("grptog_"), state=GrpTestState.selecting_topics)
 async def grp_topic_toggle(callback: types.CallbackQuery, state: FSMContext):
-    if str(callback.from_user.id) not in ADMINS:
+    if not await is_any_admin(callback.from_user.id):
         await callback.answer()
         return
     topic_id = int(callback.data.split("_")[1])
@@ -1180,7 +1271,7 @@ async def grp_topic_toggle(callback: types.CallbackQuery, state: FSMContext):
 
 @dp.callback_query_handler(lambda c: c.data == "grp_selall", state=GrpTestState.selecting_topics)
 async def grp_select_all(callback: types.CallbackQuery, state: FSMContext):
-    if str(callback.from_user.id) not in ADMINS:
+    if not await is_any_admin(callback.from_user.id):
         await callback.answer()
         return
     data = await state.get_data()
@@ -1198,7 +1289,7 @@ async def grp_select_all(callback: types.CallbackQuery, state: FSMContext):
 
 @dp.callback_query_handler(lambda c: c.data == "grp_generate", state=GrpTestState.selecting_topics)
 async def grp_go_to_month(callback: types.CallbackQuery, state: FSMContext):
-    if str(callback.from_user.id) not in ADMINS:
+    if not await is_any_admin(callback.from_user.id):
         await callback.answer()
         return
     data = await state.get_data()
@@ -1251,7 +1342,7 @@ async def grp_month_back(callback: types.CallbackQuery, state: FSMContext):
 @dp.callback_query_handler(lambda c: c.data.startswith("grpmo_"), state=GrpTestState.selecting_month)
 async def grp_month_selected(callback: types.CallbackQuery, state: FSMContext):
     import asyncio
-    if str(callback.from_user.id) not in ADMINS:
+    if not await is_any_admin(callback.from_user.id):
         await callback.answer()
         return
     # format: grpmo_{year}_{month}
@@ -1378,6 +1469,9 @@ async def _generate_and_send_group_matrix_pdf(
 async def coin_grp_select_course(callback: types.CallbackQuery):
     from base_app.models import Course
     courses = await sync_to_async(list)(Course.objects.all().order_by('-is_active', 'name'))
+    course_ids = await get_admin_course_ids(callback.from_user.id)
+    if course_ids is not None:
+        courses = [c for c in courses if c.id in course_ids]
     if not courses:
         await callback.answer("❌ Kurslar yo'q.", show_alert=True)
         return
@@ -1395,10 +1489,10 @@ async def coin_grp_select_course(callback: types.CallbackQuery):
 
 @dp.callback_query_handler(lambda c: c.data.startswith("coin_grp_course_"))
 async def coin_grp_select_group(callback: types.CallbackQuery):
-    if str(callback.from_user.id) not in ADMINS:
+    course_id = int(callback.data.split("_")[3])
+    if not await is_course_admin_id(callback.from_user.id, course_id):
         await callback.answer("❌ Ruxsat yo'q.", show_alert=True)
         return
-    course_id = int(callback.data.split("_")[3])
     from base_app.models import Group
     groups = await sync_to_async(list)(
         Group.objects.filter(course_id=course_id).prefetch_related('enrolled_students').order_by('name')
@@ -1421,7 +1515,7 @@ async def coin_grp_select_group(callback: types.CallbackQuery):
 
 @dp.callback_query_handler(lambda c: c.data.startswith("coin_grp_gen_"))
 async def coin_grp_select_month(callback: types.CallbackQuery):
-    if str(callback.from_user.id) not in ADMINS:
+    if not await is_any_admin(callback.from_user.id):
         await callback.answer("❌ Ruxsat yo'q.", show_alert=True)
         return
     # format: coin_grp_gen_{course_id}_{group_id}
@@ -1461,7 +1555,7 @@ async def coin_grp_select_month(callback: types.CallbackQuery):
 @dp.callback_query_handler(lambda c: c.data.startswith("cgrp_mo_"))
 async def coin_grp_month_selected(callback: types.CallbackQuery):
     import asyncio
-    if str(callback.from_user.id) not in ADMINS:
+    if not await is_any_admin(callback.from_user.id):
         await callback.answer("❌ Ruxsat yo'q.", show_alert=True)
         return
     # format: cgrp_mo_{course_id}_{group_id}_{year}_{month}
@@ -1499,8 +1593,8 @@ async def _generate_and_send_coin_grp_pdf(
         scope = group_name or "Umumiy"
 
         if year and month:
-            from base_app.coins import get_monthly_rating_rows
-            rows = await sync_to_async(get_monthly_rating_rows)(course_id, year, month, student_ids)
+            from base_app.coins import get_monthly_rating_rows_with_streak, get_month_test_summary
+            rows = await sync_to_async(get_monthly_rating_rows_with_streak)(course_id, year, month, student_ids)
             if not rows:
                 await bot.edit_message_text(
                     "❌ Bu bo'yicha hali tanga reyting yo'q.",
@@ -1508,6 +1602,7 @@ async def _generate_and_send_coin_grp_pdf(
                 )
                 return
             month_label = f"{MONTH_NAMES_UZ[month]} {year}"
+            test_summary = await sync_to_async(get_month_test_summary)(course_id, year, month)
             pdf_buffer = await sync_to_async(generate_coin_monthly_pdf)(course, rows, group_name, month_label)
             safe_name = course.name.replace('/', '-')[:30]
             safe_scope = scope.replace('/', '-')[:15]
@@ -1518,7 +1613,8 @@ async def _generate_and_send_coin_grp_pdf(
                     f"🏆 <b>{course.name}</b>\n"
                     f"🏫 Guruh: {scope}\n"
                     f"📅 {month_label}\n"
-                    f"👥 {len(rows)} ta student"
+                    f"👥 {len(rows)} ta student\n"
+                    f"{_format_test_summary_line(test_summary)}"
                 ),
                 parse_mode="HTML"
             )
@@ -1538,6 +1634,8 @@ async def _generate_and_send_coin_grp_pdf(
             )
             return
 
+        from base_app.coins import get_total_test_summary
+        test_summary = await sync_to_async(get_total_test_summary)(course_id)
         pdf_buffer = await sync_to_async(generate_coin_rating_pdf)(course, wallets, group_name)
         safe_name = course.name.replace('/', '-')[:35]
         safe_scope = scope.replace('/', '-')[:20]
@@ -1547,7 +1645,8 @@ async def _generate_and_send_coin_grp_pdf(
             caption=(
                 f"🏆 <b>{course.name}</b>\n"
                 f"🏫 Guruh: {scope}\n"
-                f"👥 {len(wallets)} ta student"
+                f"👥 {len(wallets)} ta student\n"
+                f"{_format_test_summary_line(test_summary)}"
             ),
             parse_mode="HTML"
         )
@@ -1565,12 +1664,15 @@ async def _generate_and_send_coin_grp_pdf(
 # --- PDF HISOBOT ---
 @dp.callback_query_handler(lambda c: c.data == "admin_menu_pdf")
 async def pdf_select_course(callback: types.CallbackQuery):
-    if str(callback.from_user.id) not in ADMINS:
+    if not await is_any_admin(callback.from_user.id):
         await callback.answer("❌ Ruxsat yo'q.", show_alert=True)
         return
 
     from base_app.models import Course
     courses = await sync_to_async(list)(Course.objects.all().order_by('-is_active', 'name'))
+    course_ids = await get_admin_course_ids(callback.from_user.id)
+    if course_ids is not None:
+        courses = [c for c in courses if c.id in course_ids]
 
     if not courses:
         await callback.answer("❌ Kurslar yo'q.", show_alert=True)
@@ -1590,14 +1692,14 @@ PDF_TOPICS_PAGE_SIZE = 8
 
 @dp.callback_query_handler(lambda c: c.data.startswith("pdf_course_"))
 async def pdf_select_topic(callback: types.CallbackQuery):
-    if str(callback.from_user.id) not in ADMINS:
-        await callback.answer("❌ Ruxsat yo'q.", show_alert=True)
-        return
-
     # format: pdf_course_{course_id}_{page}
     parts = callback.data.split("_")
     course_id = int(parts[2])
     page = int(parts[3]) if len(parts) > 3 else 1
+
+    if not await is_course_admin_id(callback.from_user.id, course_id):
+        await callback.answer("❌ Ruxsat yo'q.", show_alert=True)
+        return
 
     from base_app.models import Topic
     from utils.pdf_report import _parse_answers
@@ -1700,7 +1802,7 @@ async def _generate_and_send_pdf(user_id: int, chat_id: int, status_msg_id: int,
 async def pdf_generate(callback: types.CallbackQuery):
     import asyncio
 
-    if str(callback.from_user.id) not in ADMINS:
+    if not await is_any_admin(callback.from_user.id):
         await callback.answer("❌ Ruxsat yo'q.", show_alert=True)
         return
 
@@ -1722,12 +1824,15 @@ async def pdf_generate(callback: types.CallbackQuery):
 # --- TANGA REYTING PDF ---
 @dp.callback_query_handler(lambda c: c.data == "admin_menu_coin_pdf")
 async def coin_pdf_select_course(callback: types.CallbackQuery):
-    if str(callback.from_user.id) not in ADMINS:
+    if not await is_any_admin(callback.from_user.id):
         await callback.answer("❌ Ruxsat yo'q.", show_alert=True)
         return
 
     from base_app.models import Course
     courses = await sync_to_async(list)(Course.objects.all().order_by('-is_active', 'name'))
+    course_ids = await get_admin_course_ids(callback.from_user.id)
+    if course_ids is not None:
+        courses = [c for c in courses if c.id in course_ids]
 
     if not courses:
         await callback.answer("❌ Kurslar yo'q.", show_alert=True)
@@ -1748,10 +1853,10 @@ async def coin_pdf_select_course(callback: types.CallbackQuery):
 
 @dp.callback_query_handler(lambda c: c.data.startswith("coin_pdf_course_"))
 async def coin_pdf_select_month(callback: types.CallbackQuery):
-    if str(callback.from_user.id) not in ADMINS:
+    course_id = int(callback.data.split("_")[3])
+    if not await is_course_admin_id(callback.from_user.id, course_id):
         await callback.answer("❌ Ruxsat yo'q.", show_alert=True)
         return
-    course_id = int(callback.data.split("_")[3])
     months = await _get_coin_months(course_id)
     if not months:
         status_msg = await callback.message.edit_text("⏳ Reyting PDF tayyorlanmoqda...")
@@ -1772,7 +1877,7 @@ async def coin_pdf_select_month(callback: types.CallbackQuery):
 @dp.callback_query_handler(lambda c: c.data.startswith("coin_mo_"))
 async def coin_pdf_month_selected(callback: types.CallbackQuery):
     import asyncio
-    if str(callback.from_user.id) not in ADMINS:
+    if not await is_any_admin(callback.from_user.id):
         await callback.answer("❌ Ruxsat yo'q.", show_alert=True)
         return
     # format: coin_mo_{course_id}_{year}_{month}
@@ -1798,7 +1903,7 @@ async def _generate_and_send_coin_pdf(
         course = await sync_to_async(Course.objects.get)(id=course_id)
 
         if year and month:
-            from base_app.coins import get_monthly_rating_rows
+            from base_app.coins import get_monthly_rating_rows, get_month_test_summary
             rows = await sync_to_async(get_monthly_rating_rows)(course_id, year, month, None)
             if not rows:
                 await bot.edit_message_text(
@@ -1807,12 +1912,16 @@ async def _generate_and_send_coin_pdf(
                 )
                 return
             month_label = f"{MONTH_NAMES_UZ[month]} {year}"
+            test_summary = await sync_to_async(get_month_test_summary)(course_id, year, month)
             pdf_buffer = await sync_to_async(generate_coin_monthly_pdf)(course, rows, None, month_label)
             safe_name = course.name.replace('/', '-')[:30]
             await bot.send_document(
                 user_id,
                 InputFile(pdf_buffer, filename=f"reyting_{safe_name}_{year}_{month}.pdf"),
-                caption=f"🏆 <b>{course.name}</b>\n📅 {month_label}\n👥 {len(rows)} ta student",
+                caption=(
+                    f"🏆 <b>{course.name}</b>\n📅 {month_label}\n"
+                    f"👥 {len(rows)} ta student\n{_format_test_summary_line(test_summary)}"
+                ),
                 parse_mode="HTML"
             )
             await bot.delete_message(chat_id=chat_id, message_id=status_msg_id)
@@ -1831,13 +1940,18 @@ async def _generate_and_send_coin_pdf(
             )
             return
 
+        from base_app.coins import get_total_test_summary
+        test_summary = await sync_to_async(get_total_test_summary)(course_id)
         pdf_buffer = await sync_to_async(generate_coin_rating_pdf)(course, wallets)
 
         safe_name = course.name.replace('/', '-').replace('\\', '-')[:40]
         await bot.send_document(
             user_id,
             InputFile(pdf_buffer, filename=f"reyting_{safe_name}.pdf"),
-            caption=f"🏆 <b>{course.name}</b> — Tanga reytingi\n👥 {len(wallets)} ta student",
+            caption=(
+                f"🏆 <b>{course.name}</b> — Tanga reytingi\n"
+                f"👥 {len(wallets)} ta student\n{_format_test_summary_line(test_summary)}"
+            ),
             parse_mode="HTML"
         )
         await bot.delete_message(chat_id=chat_id, message_id=status_msg_id)
@@ -1917,15 +2031,18 @@ def _recalculate_coins_for_tasks(tasks_to_update):
 
 
 # --- TEST JAVOBLARINI O'ZGARTIRISH ---
-@dp.message_handler(IsPrivate(), lambda msg: msg.text == "🔧 Test javoblarini o'zgartirish", user_id=ADMINS)
-async def update_test_answers_start(message: types.Message):
+@dp.message_handler(IsPrivate(), IsAnyAdmin(), lambda msg: msg.text == "🔧 Test javoblarini o'zgartirish")
+async def update_test_answers_start(message: types.Message, telegram_id=None):
     """Admin test javoblarini o'zgartirish jarayonini boshlaydi"""
     from base_app.models import Topic
-    
-    # Faqat test mavzularini olamiz (correct_answers mavjud bo'lganlar)
-    topics = await sync_to_async(list)(
-        Topic.objects.filter(correct_answers__isnull=False, is_active=True).order_by('-id')
-    )
+
+    telegram_id = telegram_id if telegram_id is not None else message.from_user.id
+    # Faqat test mavzularini olamiz (correct_answers mavjud bo'lganlar), o'z kursi bo'yicha
+    course_ids = await get_admin_course_ids(telegram_id)
+    topics_qs = Topic.objects.filter(correct_answers__isnull=False, is_active=True)
+    if course_ids is not None:
+        topics_qs = topics_qs.filter(course_id__in=course_ids)
+    topics = await sync_to_async(list)(topics_qs.order_by('-id'))
     
     if not topics:
         await message.answer("❌ Hozircha test mavzulari mavjud emas.")
@@ -1953,15 +2070,19 @@ async def update_test_answers_start(message: types.Message):
 @dp.callback_query_handler(lambda c: c.data.startswith("update_topic_"), state="*")
 async def topic_selected_for_update(callback: types.CallbackQuery, state: FSMContext):
     """Admin topic tanladi, endi yangi javoblarni so'raymiz"""
-    if str(callback.from_user.id) not in ADMINS:
+    if not await is_any_admin(callback.from_user.id):
         await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
         return
     
     topic_id = int(callback.data.split("_")[2])
-    
+
     from base_app.models import Topic
-    topic = await sync_to_async(Topic.objects.get)(id=topic_id)
-    
+    topic = await sync_to_async(Topic.objects.select_related('course').get)(id=topic_id)
+
+    if not await is_course_admin_id(callback.from_user.id, topic.course_id):
+        await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
+        return
+
     # Hozirgi javoblarni ko'rsatamiz
     current_code = list(topic.correct_answers.keys())[0]
     current_answers = topic.correct_answers[current_code]
@@ -1997,7 +2118,7 @@ async def topic_selected_for_update(callback: types.CallbackQuery, state: FSMCon
     await callback.answer()
 
 
-@dp.message_handler(IsPrivate(), state=UpdateAnswersState.waiting_for_new_answers, user_id=ADMINS)
+@dp.message_handler(IsPrivate(), IsAnyAdmin(), state=UpdateAnswersState.waiting_for_new_answers)
 async def process_new_answers(message: types.Message, state: FSMContext):
     """Yangi javoblarni qabul qilib, validatsiya qilamiz va DB ga yozamiz"""
     new_answers = message.text.strip().lower()
@@ -2263,8 +2384,8 @@ def _registration_strategy_keyboard(callback_prefix):
 
 def _task_type_label(task_type, has_assignments):
     if has_assignments and task_type == "test":
-        return "🧪 Test + 📋 Maxsus topshiriq"
-    return "🧪 Test" if task_type == "test" else "📋 Maxsus topshiriq"
+        return "🧪 Test + 📋 Mock test"
+    return "🧪 Test" if task_type == "test" else "📋 Mock test"
 
 
 async def _prompt_course_name(target):
@@ -2315,7 +2436,7 @@ async def process_course_name(message: types.Message, state: FSMContext):
     keyboard = InlineKeyboardMarkup(row_width=1)
     keyboard.add(
         InlineKeyboardButton("🧪 Test", callback_data="course_task_type_test"),
-        InlineKeyboardButton("📋 Maxsus topshiriq", callback_data="course_task_type_assignment"),
+        InlineKeyboardButton("📋 Mock test", callback_data="course_task_type_assignment"),
         InlineKeyboardButton("🧪📋 Ikkalasi ham", callback_data="course_task_type_both"),
     )
     await message.answer(
@@ -2363,35 +2484,237 @@ async def process_course_task_type(callback: types.CallbackQuery, state: FSMCont
     state=AddCourseState.waiting_for_registration_strategy,
 )
 async def process_course_registration_strategy(callback: types.CallbackQuery, state: FSMContext):
-    """Ro'yxatdan o'tish strategiyasini qabul qilib, kursni yaratadi"""
+    """Ro'yxatdan o'tish strategiyasini qabul qilib, to'lov rejimini so'raydi"""
     if str(callback.from_user.id) not in ADMINS:
         await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
         return
 
     strategy = callback.data[len("course_reg_strategy_"):]
-    data = await state.get_data()
-    task_type = data.get("task_type", "test")
-    has_assignments = data.get("has_assignments", False)
+    await state.update_data(registration_strategy=strategy)
 
+    keyboard = InlineKeyboardMarkup(row_width=1)
+    keyboard.add(
+        InlineKeyboardButton("🏦 Qo'lda (admin kuzatadi)", callback_data="course_pay_mode_manual"),
+        InlineKeyboardButton("🤖 Bot orqali (Payme/Click)", callback_data="course_pay_mode_bot"),
+    )
+    await callback.message.edit_text(
+        "💳 Bu kursning to'lovini qanday boshqaramiz?\n\n"
+        "🏦 <b>Qo'lda</b> — narx/to'lovlarni admin panelda o'zingiz kuzatasiz (hozirgi usul).\n"
+        "🤖 <b>Bot orqali</b> — studentlar Payme/Click orqali botda to'laydi, muddat avtomatik kuzatiladi.",
+        parse_mode="HTML",
+        reply_markup=keyboard,
+    )
+    await AddCourseState.waiting_for_payment_mode.set()
+    await callback.answer()
+
+
+async def _create_course_final(target, state: FSMContext):
+    """State'da to'plangan barcha ma'lumotlar bilan kursni yaratadi va tugatadi."""
     from base_app.models import Course
 
+    data = await state.get_data()
     course = await sync_to_async(Course.objects.create)(
-        name=data.get("name"), code=data.get("code"), task_type=task_type,
-        has_assignments=has_assignments,
-        registration_strategy=strategy, is_active=True,
+        name=data.get("name"), code=data.get("code"),
+        task_type=data.get("task_type", "test"),
+        has_assignments=data.get("has_assignments", False),
+        registration_strategy=data.get("registration_strategy", "score_range"),
+        payment_mode=data.get("payment_mode", "manual"),
+        start_date=data.get("start_date"),
+        end_date=data.get("end_date"),
+        default_price=data.get("default_price"),
+        channel_telegram_id=data.get("channel_telegram_id", ""),
+        channel_invite_link=data.get("channel_invite_link", ""),
+        is_active=True,
+    )
+    if data.get("channel_telegram_id"):
+        from base_app.channels import add_channel
+        await sync_to_async(add_channel)(course, data["channel_telegram_id"],
+                                         data.get("channel_invite_link", ""), data.get("channel_title", ""))
+
+    lines = [
+        "✅ Yangi kurs yaratildi!\n",
+        f"📚 Nomi: {course.name}",
+        f"🔑 Kodi: {course.code}",
+        f"📝 Vazifa turi: {_task_type_label(course.task_type, course.has_assignments)}",
+        f"👥 Ro'yxatdan o'tish: {REGISTRATION_STRATEGY_LABELS[course.registration_strategy]}",
+    ]
+    if course.payment_mode == 'bot':
+        lines.append("💳 To'lov: 🤖 Bot orqali")
+        if course.start_date:
+            lines.append(f"📅 Boshlanish: {course.start_date.strftime('%d.%m.%Y')}")
+        if course.end_date:
+            lines.append(f"📅 Taxminiy tugash: {course.end_date.strftime('%d.%m.%Y')}")
+        if course.default_price:
+            lines.append(f"💰 Narx: {course.default_price:,} so'm")
+        lines.append(f"📢 Kanal: {'bogʼlandi' if course.channel_telegram_id else 'bogʼlanmagan (keyin qoʻshish mumkin)'}")
+    else:
+        lines.append("💳 To'lov: 🏦 Qo'lda")
+    lines.append(
+        "\nEndi “➕ Mavzu qo'shish” orqali mavzu, “👥 Guruhlarni boshqarish” orqali "
+        "shu kursga guruh(lar) qo'sha olasiz."
     )
 
-    await callback.message.edit_text(
-        f"✅ Yangi kurs yaratildi!\n\n"
-        f"📚 Nomi: {course.name}\n"
-        f"🔑 Kodi: {course.code}\n"
-        f"📝 Vazifa turi: {_task_type_label(task_type, has_assignments)}\n"
-        f"👥 Ro'yxatdan o'tish: {REGISTRATION_STRATEGY_LABELS[strategy]}\n\n"
-        f"Endi “➕ Mavzu qo'shish” orqali mavzu, “👥 Guruhlarni boshqarish” orqali "
-        f"shu kursga guruh(lar) qo'sha olasiz."
-    )
+    await target.answer("\n".join(lines))
     await state.finish()
+
+
+@dp.callback_query_handler(lambda c: c.data == "course_pay_mode_manual", state=AddCourseState.waiting_for_payment_mode)
+async def process_course_payment_mode_manual(callback: types.CallbackQuery, state: FSMContext):
+    if str(callback.from_user.id) not in ADMINS:
+        await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
+        return
+    await state.update_data(payment_mode="manual")
+    await callback.message.edit_text("🏦 To'lov: Qo'lda boshqariladi.")
+    await _create_course_final(callback.message, state)
     await callback.answer()
+
+
+@dp.callback_query_handler(lambda c: c.data == "course_pay_mode_bot", state=AddCourseState.waiting_for_payment_mode)
+async def process_course_payment_mode_bot(callback: types.CallbackQuery, state: FSMContext):
+    if str(callback.from_user.id) not in ADMINS:
+        await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
+        return
+    await state.update_data(payment_mode="bot")
+    await callback.message.edit_text(
+        "🤖 To'lov: Bot orqali.\n\n"
+        "📅 Kurs qachon boshlanadi? (masalan: 01.09.2026)\n\n"
+        "❌ Bekor qilish uchun /cancel"
+    )
+    await AddCourseState.waiting_for_start_date.set()
+    await callback.answer()
+
+
+def _parse_date_uz(text: str):
+    from datetime import datetime
+    try:
+        return datetime.strptime(text.strip(), "%d.%m.%Y").date()
+    except ValueError:
+        return None
+
+
+@dp.message_handler(IsPrivate(), state=AddCourseState.waiting_for_start_date, user_id=ADMINS)
+async def process_course_start_date(message: types.Message, state: FSMContext):
+    date_val = _parse_date_uz(message.text)
+    if not date_val:
+        await message.answer("❌ Sana formati noto'g'ri. DD.MM.YYYY ko'rinishida yuboring (masalan: 01.09.2026):")
+        return
+
+    await state.update_data(start_date=date_val)
+    await message.answer(
+        "📅 Kurs taxminan qachon tugaydi? (masalan: 01.01.2027)\n\n"
+        "ℹ️ Bu taxminiy sana — kurs oxiriga yaqin aniq sanaga tuzatishingiz mumkin.\n\n"
+        "❌ Bekor qilish uchun /cancel"
+    )
+    await AddCourseState.waiting_for_end_date.set()
+
+
+@dp.message_handler(IsPrivate(), state=AddCourseState.waiting_for_end_date, user_id=ADMINS)
+async def process_course_end_date(message: types.Message, state: FSMContext):
+    date_val = _parse_date_uz(message.text)
+    if not date_val:
+        await message.answer("❌ Sana formati noto'g'ri. DD.MM.YYYY ko'rinishida yuboring (masalan: 01.01.2027):")
+        return
+
+    data = await state.get_data()
+    start_date = data.get("start_date")
+    if start_date and date_val <= start_date:
+        await message.answer("❌ Tugash sanasi boshlanish sanasidan keyin bo'lishi kerak. Qaytadan yuboring:")
+        return
+
+    await state.update_data(end_date=date_val)
+    await message.answer(
+        "💰 Kurs narxi qancha (so'm)? Masalan: <code>300000</code>\n\n"
+        "ℹ️ Bu narx guruhga qo'shilgan har bir studentga avtomatik qo'llanadi "
+        "(kunlik narx shundan hisoblanadi). Keyin \"To'lov sozlamalari\"dan o'zgartirish mumkin.\n\n"
+        "❌ Bekor qilish uchun /cancel",
+        parse_mode="HTML",
+    )
+    await AddCourseState.waiting_for_price.set()
+
+
+async def _ask_course_channel(message: types.Message, state: FSMContext):
+    keyboard = InlineKeyboardMarkup(row_width=1)
+    keyboard.add(InlineKeyboardButton("⏭ Hozircha o'tkazib yuborish", callback_data="course_channel_skip"))
+    await message.answer(
+        "📢 Kursning yopiq kanali bormi?\n\n"
+        "Bo'lsa: botni kanalga <b>admin</b> qiling, so'ng o'sha kanaldan istalgan xabarni shu yerga "
+        "<b>forward</b> qiling — havola avtomatik olinadi.\n\n"
+        "Hozircha yo'q bo'lsa, quyidagi tugmani bosing (keyin \"Kurslarni boshqarish\"dan qo'shishingiz mumkin).",
+        parse_mode="HTML",
+        reply_markup=keyboard,
+    )
+    await AddCourseState.waiting_for_channel.set()
+
+
+@dp.message_handler(IsPrivate(), state=AddCourseState.waiting_for_price, user_id=ADMINS)
+async def process_course_price(message: types.Message, state: FSMContext):
+    raw = message.text.strip().replace(" ", "").replace(",", "")
+    if not raw.isdigit() or int(raw) <= 0:
+        await message.answer("❌ Musbat son kiriting (masalan: 300000):")
+        return
+
+    await state.update_data(default_price=int(raw))
+    await _ask_course_channel(message, state)
+
+
+@dp.callback_query_handler(lambda c: c.data == "course_channel_skip", state=AddCourseState.waiting_for_channel)
+async def process_course_channel_skip(callback: types.CallbackQuery, state: FSMContext):
+    if str(callback.from_user.id) not in ADMINS:
+        await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
+        return
+    await callback.message.edit_text("⏭ Kanal hozircha bog'lanmadi.")
+    await _create_course_final(callback.message, state)
+    await callback.answer()
+
+
+async def _resolve_forwarded_channel(message: types.Message):
+    """Kanalni aniqlaydi: kanaldan forward qilingan xabar YOKI matn (-100... ID yoki @username).
+    Botning shu yerda admin ekanini tekshiradi, invite linkni generatsiya qiladi.
+    (chat_id, invite_link, nomi) yoki xato bo'lsa (None, xabar_matni) qaytaradi."""
+    import re as _re
+    chat = message.forward_from_chat
+    if not chat:
+        txt = (message.text or "").strip()
+        if _re.fullmatch(r"-100\d{5,}", txt) or _re.fullmatch(r"@[A-Za-z0-9_]{4,}", txt):
+            try:
+                chat = await bot.get_chat(txt)
+            except Exception:
+                return None, "❌ Bunday kanal topilmadi yoki bot unda yo'q. Botni kanalga admin qilib, qayta urinib ko'ring."
+    if not chat or chat.type != "channel":
+        return None, (
+            "❌ Kanal aniqlanmadi. Kanaldan xabarni shu yerga forward qiling yoki kanal ID sini "
+            "(-100...) yoki @username ni yozing. Bekor qilish: /cancel"
+        )
+
+    try:
+        me = await bot.get_me()
+        member = await bot.get_chat_member(chat.id, me.id)
+    except Exception:
+        return None, "❌ Botning shu kanaldagi holatini tekshirib bo'lmadi. Botni kanalga admin qilib, qayta urinib ko'ring."
+
+    if member.status not in ("administrator", "creator"):
+        return None, "❌ Bot bu kanalda admin emas. Avval botni kanalga admin qiling, so'ng qayta yuboring."
+
+    try:
+        invite_link = await bot.export_chat_invite_link(chat.id)
+    except Exception:
+        return None, "❌ Invite link olishda xatolik. Botga 'Foydalanuvchilarni taklif qilish' huquqi berilganini tekshiring."
+
+    return (str(chat.id), invite_link, chat.title or ""), None
+
+
+@dp.message_handler(IsPrivate(), state=AddCourseState.waiting_for_channel, user_id=ADMINS,
+                    content_types=types.ContentTypes.ANY)
+async def process_course_channel_forward(message: types.Message, state: FSMContext):
+    result, error = await _resolve_forwarded_channel(message)
+    if error:
+        await message.answer(error)
+        return
+
+    chat_id, invite_link, _title = result
+    await state.update_data(channel_telegram_id=chat_id, channel_invite_link=invite_link, channel_title=_title)
+    await message.answer(f"✅ Kanal bog'landi.\n🔗 {invite_link}")
+    await _create_course_final(message, state)
 
 
 # --- KURSLARNI BOSHQARISH (nomini o'zgartirish / faollashtirish / o'chirish) ---
@@ -2406,9 +2729,18 @@ async def _render_course_list(target):
     keyboard = InlineKeyboardMarkup(row_width=1)
     for course in courses:
         label = course.name if course.is_active else f"🔴 {course.name} (nofaol)"
+        if course.is_active and not course.registration_open:
+            label = f"🔒 {label}"
         keyboard.add(InlineKeyboardButton(label, callback_data=f"course_manage_{course.id}"))
+    keyboard.row(
+        InlineKeyboardButton("🔒 Hammasiga qabulni yopish", callback_data="course_regall_close"),
+        InlineKeyboardButton("🔓 Hammasiga qabulni ochish", callback_data="course_regall_open"),
+    )
 
-    await target.answer("📚 Kurslar ro'yxati\n\nBoshqarish uchun kursni tanlang:", reply_markup=keyboard)
+    await target.answer(
+        "📚 Kurslar ro'yxati\n\n🔒 — qabul yopiq\n\nBoshqarish uchun kursni tanlang:",
+        reply_markup=keyboard,
+    )
 
 
 @dp.message_handler(IsPrivate(), lambda msg: msg.text == "📚 Kurslarni boshqarish", user_id=ADMINS)
@@ -2422,6 +2754,17 @@ async def _render_course_detail(callback_message, course):
         InlineKeyboardButton("✏️ Nomini o'zgartirish", callback_data=f"course_rename_{course.id}"),
         InlineKeyboardButton("📝 Vazifa turini o'zgartirish", callback_data=f"course_tasktype_menu_{course.id}"),
         InlineKeyboardButton("👥 Ro'yxatdan o'tish tartibi", callback_data=f"course_strategy_menu_{course.id}"),
+        InlineKeyboardButton("👤 Adminni belgilash", callback_data=f"course_setadmin_{course.id}"),
+        InlineKeyboardButton("💳 To'lov sozlamalari", callback_data=f"course_pay_menu_{course.id}"),
+        InlineKeyboardButton("🌿 Oqimlar (sub-kurs)", callback_data=f"strm_list_{course.id}"),
+    )
+    if course.admin_telegram_id:
+        keyboard.add(InlineKeyboardButton("❌ Adminni olib tashlash", callback_data=f"course_unsetadmin_{course.id}"))
+    keyboard.add(
+        InlineKeyboardButton(
+            "🔒 Qabulni yopish" if course.registration_open else "🔓 Qabulni ochish",
+            callback_data=f"course_regtoggle_{course.id}",
+        ),
         InlineKeyboardButton(
             "🔴 Nofaollashtirish" if course.is_active else "🟢 Faollashtirish",
             callback_data=f"course_toggle_{course.id}",
@@ -2429,14 +2772,316 @@ async def _render_course_detail(callback_message, course):
         InlineKeyboardButton("🗑 O'chirish", callback_data=f"course_delete_confirm_{course.id}"),
         InlineKeyboardButton("⬅️ Orqaga", callback_data="course_manage_back"),
     )
+    admin_line = f"👤 Kurs admini: <code>{course.admin_telegram_id}</code>" if course.admin_telegram_id else "👤 Kurs admini: belgilanmagan"
+    payment_line = "💳 To'lov: 🤖 Bot orqali" if course.payment_mode == 'bot' else "💳 To'lov: 🏦 Qo'lda"
     await callback_message.edit_text(
         f"📚 <b>{course.name}</b>\n\n"
         f"🔑 Kodi: {course.code}\n"
         f"📝 Vazifa turi: {_task_type_label(course.task_type, course.has_assignments)}\n"
         f"👥 Ro'yxatdan o'tish: {REGISTRATION_STRATEGY_LABELS[course.registration_strategy]}\n"
+        f"{admin_line}\n"
+        f"{payment_line}\n"
+        f"Qabul: {'🔓 Ochiq' if course.registration_open else '🔒 Yopiq'}\n"
         f"Holati: {'🟢 Faol' if course.is_active else '🔴 Nofaol'}",
         parse_mode="HTML",
         reply_markup=keyboard,
+    )
+
+
+# --- KURS TO'LOV SOZLAMALARI ---
+
+async def _load_course(course_id):
+    """Kursni kanallari bilan (course.channel_list) yuklaydi — matn/klaviatura ORM'siz qurilsin."""
+    from base_app.models import Course
+
+    def _get():
+        close_old_connections()
+        c = Course.objects.get(id=course_id)
+        c.channel_list = [(ch.id, ch.title or ch.telegram_id) for ch in c.channels.filter(stream=None).order_by('id')]
+        return c
+
+    return await asyncio.to_thread(_get)
+
+
+def _fmt_price(v) -> str:
+    return f"{v:,}".replace(",", " ") if v else "—"
+
+
+def _payment_settings_text(course) -> str:
+    mode_label = "🤖 Bot orqali" if course.payment_mode == 'bot' else "🏦 Qo'lda"
+    start_label = course.start_date.strftime('%d.%m.%Y') if course.start_date else '—'
+    end_label = course.end_date.strftime('%d.%m.%Y') if course.end_date else '—'
+    price_label = f"{course.default_price:,} so'm" if course.default_price else '—'
+    chans = getattr(course, 'channel_list', [])
+    channel_label = ("\n" + "\n".join(f"   📢 {html.escape(t)}" for _, t in chans)) if chans else " bogʼlanmagan"
+    return (
+        f"💳 <b>{html.escape(course.name)}</b> — to'lov sozlamalari\n\n"
+        f"Rejim: {mode_label}\n"
+        f"Boshlanish: {start_label}\n"
+        f"Taxminiy tugash: {end_label}\n"
+        f"Narx: {price_label}\n"
+        f"💵 Toifa narxlari: oldingi kurs <b>{_fmt_price(course.price_old)}</b> · vebinar "
+        f"<b>{_fmt_price(course.price_webinar)}</b> · yangi <b>{_fmt_price(course.price_new)}</b>\n"
+        f"Kanallar ({len(chans)} ta):{channel_label}"
+    )
+
+
+def _payment_settings_keyboard(course) -> InlineKeyboardMarkup:
+    keyboard = InlineKeyboardMarkup(row_width=1)
+    toggle_label = "🏦 Qo'lda rejimga o'tkazish" if course.payment_mode == 'bot' else "🤖 Bot orqali rejimga o'tkazish"
+    keyboard.add(InlineKeyboardButton(toggle_label, callback_data=f"course_pay_toggle_{course.id}"))
+    keyboard.add(InlineKeyboardButton("📅 Sanalarni o'zgartirish", callback_data=f"course_pay_dates_{course.id}"))
+    keyboard.add(InlineKeyboardButton("💰 Narxni o'zgartirish", callback_data=f"course_pay_price_{course.id}"))
+    keyboard.add(InlineKeyboardButton("💵 Toifa narxlari (3 xil)", callback_data=f"course_pay_tiers_{course.id}"))
+    keyboard.add(InlineKeyboardButton("➕ Kanal qo'shish", callback_data=f"course_pay_channel_{course.id}"))
+    for ch_id, title in getattr(course, 'channel_list', []):
+        keyboard.add(InlineKeyboardButton(f"❌ {title[:30]} ni olib tashlash", callback_data=f"course_pay_chdel_{ch_id}"))
+    keyboard.add(InlineKeyboardButton("⬅️ Orqaga", callback_data=f"course_manage_{course.id}"))
+    return keyboard
+
+
+@dp.callback_query_handler(lambda c: c.data.startswith("course_pay_menu_"), state="*")
+async def course_payment_menu(callback: types.CallbackQuery, state: FSMContext):
+    if str(callback.from_user.id) not in ADMINS:
+        await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
+        return
+
+    from base_app.models import Course
+
+    course_id = int(callback.data.split("_")[-1])
+    course = await _load_course(course_id)
+
+    await callback.message.edit_text(
+        _payment_settings_text(course), parse_mode="HTML", reply_markup=_payment_settings_keyboard(course)
+    )
+    await callback.answer()
+
+
+@dp.callback_query_handler(lambda c: c.data.startswith("course_pay_toggle_"), state="*")
+async def course_payment_toggle(callback: types.CallbackQuery, state: FSMContext):
+    if str(callback.from_user.id) not in ADMINS:
+        await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
+        return
+
+    from base_app.models import Course
+
+    course_id = int(callback.data.split("_")[-1])
+    course = await _load_course(course_id)
+    course.payment_mode = 'manual' if course.payment_mode == 'bot' else 'bot'
+    await sync_to_async(course.save)()
+
+    await callback.message.edit_text(
+        _payment_settings_text(course), parse_mode="HTML", reply_markup=_payment_settings_keyboard(course)
+    )
+    await callback.answer("✅ Rejim o'zgartirildi")
+
+
+@dp.callback_query_handler(lambda c: c.data.startswith("course_pay_dates_"), state="*")
+async def course_payment_dates_start(callback: types.CallbackQuery, state: FSMContext):
+    if str(callback.from_user.id) not in ADMINS:
+        await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
+        return
+
+    course_id = int(callback.data.split("_")[-1])
+    await state.update_data(pay_course_id=course_id)
+    await callback.message.answer(
+        "📅 Kurs boshlanish sanasini yuboring (masalan: 01.09.2026):\n\n❌ Bekor qilish uchun /cancel"
+    )
+    await ManageCourseState.waiting_for_start_date.set()
+    await callback.answer()
+
+
+@dp.message_handler(IsPrivate(), state=ManageCourseState.waiting_for_start_date, user_id=ADMINS)
+async def course_payment_start_date_finish(message: types.Message, state: FSMContext):
+    date_val = _parse_date_uz(message.text)
+    if not date_val:
+        await message.answer("❌ Sana formati noto'g'ri. DD.MM.YYYY ko'rinishida yuboring:")
+        return
+
+    await state.update_data(pay_start_date=date_val)
+    await message.answer(
+        "📅 Endi (taxminiy) tugash sanasini yuboring (masalan: 01.01.2027):\n\n❌ Bekor qilish uchun /cancel"
+    )
+    await ManageCourseState.waiting_for_end_date.set()
+
+
+@dp.message_handler(IsPrivate(), state=ManageCourseState.waiting_for_end_date, user_id=ADMINS)
+async def course_payment_end_date_finish(message: types.Message, state: FSMContext):
+    from base_app.models import Course
+
+    date_val = _parse_date_uz(message.text)
+    if not date_val:
+        await message.answer("❌ Sana formati noto'g'ri. DD.MM.YYYY ko'rinishida yuboring:")
+        return
+
+    data = await state.get_data()
+    start_date = data.get("pay_start_date")
+    if start_date and date_val <= start_date:
+        await message.answer("❌ Tugash sanasi boshlanish sanasidan keyin bo'lishi kerak. Qaytadan yuboring:")
+        return
+
+    course = await _load_course(data.get("pay_course_id"))
+    course.start_date = start_date
+    course.end_date = date_val
+    await sync_to_async(course.save)()
+
+    await state.finish()
+    await message.answer(
+        f"✅ Sanalar yangilandi.\n\n{_payment_settings_text(course)}",
+        parse_mode="HTML", reply_markup=_payment_settings_keyboard(course),
+    )
+
+
+@dp.callback_query_handler(lambda c: c.data.startswith("course_pay_price_"), state="*")
+async def course_payment_price_start(callback: types.CallbackQuery, state: FSMContext):
+    if str(callback.from_user.id) not in ADMINS:
+        await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
+        return
+
+    course_id = int(callback.data.split("_")[-1])
+    await state.update_data(pay_course_id=course_id)
+    await callback.message.answer(
+        "💰 Yangi kurs narxini kiriting (so'm), masalan: <code>300000</code>\n\n"
+        "ℹ️ Bu faqat BUNDAN KEYIN guruhga qo'shiladigan studentlarga qo'llanadi — "
+        "allaqachon PaymentPlan'i borlarning narxi o'zgarmaydi.\n\n"
+        "❌ Bekor qilish uchun /cancel",
+        parse_mode="HTML",
+    )
+    await ManageCourseState.waiting_for_price.set()
+    await callback.answer()
+
+
+@dp.message_handler(IsPrivate(), state=ManageCourseState.waiting_for_price, user_id=ADMINS)
+async def course_payment_price_finish(message: types.Message, state: FSMContext):
+    from base_app.models import Course
+
+    raw = message.text.strip().replace(" ", "").replace(",", "")
+    if not raw.isdigit() or int(raw) <= 0:
+        await message.answer("❌ Musbat son kiriting (masalan: 300000):")
+        return
+
+    data = await state.get_data()
+    course = await _load_course(data.get("pay_course_id"))
+    course.default_price = int(raw)
+    await sync_to_async(course.save)()
+
+    await state.finish()
+    await message.answer(
+        f"✅ Narx yangilandi.\n\n{_payment_settings_text(course)}",
+        parse_mode="HTML", reply_markup=_payment_settings_keyboard(course),
+    )
+
+
+@dp.callback_query_handler(lambda c: c.data.startswith("course_pay_tiers_"), state="*")
+async def course_payment_tiers_start(callback: types.CallbackQuery, state: FSMContext):
+    if str(callback.from_user.id) not in ADMINS:
+        await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
+        return
+    course_id = int(callback.data.split("_")[-1])
+    await state.update_data(pay_course_id=course_id)
+    await callback.message.answer(
+        "💵 <b>3 xil narxni</b> bitta xabarda, probel bilan yuboring:\n"
+        "<b>oldingi kursda o'qigan · vebinarga qatnashgan · yangi talaba</b>\n\n"
+        "Masalan: <code>666000 720000 800000</code>\n\n"
+        "Talabaga qaysi toifa tegishli ekanini admin/operator veb-paneldagi talaba profilida belgilaydi. "
+        "❌ Bekor qilish: /cancel",
+        parse_mode="HTML",
+    )
+    await ManageCourseState.waiting_for_tier_prices.set()
+    await callback.answer()
+
+
+@dp.message_handler(IsPrivate(), state=ManageCourseState.waiting_for_tier_prices, user_id=ADMINS)
+async def course_payment_tiers_finish(message: types.Message, state: FSMContext):
+    parts = message.text.replace(",", " ").split()
+    if len(parts) != 3 or not all(x.isdigit() and int(x) > 0 for x in parts):
+        await message.answer("❌ 3 ta musbat son kiriting, masalan: 666000 720000 800000")
+        return
+    data = await state.get_data()
+    course = await _load_course(data.get("pay_course_id"))
+    course.price_old, course.price_webinar, course.price_new = (int(x) for x in parts)
+    await sync_to_async(course.save)(update_fields=['price_old', 'price_webinar', 'price_new'])
+    await state.finish()
+    await message.answer(
+        f"✅ Toifa narxlari yangilandi.\n\n{_payment_settings_text(course)}",
+        parse_mode="HTML", reply_markup=_payment_settings_keyboard(course),
+    )
+
+
+@dp.callback_query_handler(lambda c: c.data.startswith("course_pay_chdel_"), state="*")
+async def course_payment_channel_remove(callback: types.CallbackQuery, state: FSMContext):
+    if str(callback.from_user.id) not in ADMINS:
+        await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
+        return
+
+    from base_app.models import CourseChannel
+    from base_app.channels import remove_channel
+
+    channel_id = int(callback.data.split("_")[-1])
+
+    def _rm():
+        close_old_connections()
+        ch = CourseChannel.objects.filter(id=channel_id).select_related('course').first()
+        if not ch:
+            return None
+        course_id = ch.course_id
+        remove_channel(ch)
+        return course_id
+
+    course_id = await asyncio.to_thread(_rm)
+    if course_id is None:
+        await callback.answer("Kanal topilmadi", show_alert=True)
+        return
+    course = await _load_course(course_id)
+    await callback.message.edit_text(
+        _payment_settings_text(course), parse_mode="HTML", reply_markup=_payment_settings_keyboard(course)
+    )
+    await callback.answer("✅ Kanal olib tashlandi")
+
+
+@dp.callback_query_handler(lambda c: c.data.startswith("course_pay_channel_") and not c.data.startswith("course_pay_channel_remove_"), state="*")
+async def course_payment_channel_start(callback: types.CallbackQuery, state: FSMContext):
+    if str(callback.from_user.id) not in ADMINS:
+        await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
+        return
+
+    course_id = int(callback.data.split("_")[-1])
+    await state.update_data(pay_course_id=course_id)
+    await callback.message.answer(
+        "📢 Botni kanalga <b>admin</b> qiling, so'ng:\n"
+        "• kanaldan istalgan xabarni shu yerga <b>forward</b> qiling, yoki\n"
+        "• kanal ID sini (<code>-100...</code>) yoki <code>@username</code> ni yozing.\n\n"
+        "Har kanal alohida qo'shiladi — bir nechta kanal ulash mumkin.\n❌ Bekor qilish uchun /cancel",
+        parse_mode="HTML",
+    )
+    await ManageCourseState.waiting_for_channel_forward.set()
+    await callback.answer()
+
+
+@dp.message_handler(IsPrivate(), state=ManageCourseState.waiting_for_channel_forward, user_id=ADMINS,
+                    content_types=types.ContentTypes.ANY)
+async def course_payment_channel_finish(message: types.Message, state: FSMContext):
+    from base_app.channels import add_channel
+
+    result, error = await _resolve_forwarded_channel(message)
+    if error:
+        await message.answer(error)
+        return
+
+    chat_id, invite_link, title = result
+    data = await state.get_data()
+    course = await _load_course(data.get("pay_course_id"))
+    try:
+        await sync_to_async(add_channel)(course, chat_id, invite_link, title)
+    except ValueError as e:
+        await message.answer(f"❌ {e}")
+        return
+    course = await _load_course(course.id)
+
+    await state.finish()
+    await message.answer(
+        f"✅ Kanal qo'shildi: <b>{html.escape(title or chat_id)}</b>\n\n{_payment_settings_text(course)}",
+        parse_mode="HTML", reply_markup=_payment_settings_keyboard(course),
     )
 
 
@@ -2449,13 +3094,13 @@ async def course_tasktype_menu(callback: types.CallbackQuery, state: FSMContext)
     from base_app.models import Course
 
     course_id = int(callback.data.split("_")[-1])
-    course = await sync_to_async(Course.objects.get)(id=course_id)
+    course = await _load_course(course_id)
 
     current = "both" if (course.task_type == "test" and course.has_assignments) else course.task_type
 
     options = [
         ("test", "🧪 Test"),
-        ("assignment", "📋 Maxsus topshiriq"),
+        ("assignment", "📋 Mock test"),
         ("both", "🧪📋 Ikkalasi ham"),
     ]
     keyboard = InlineKeyboardMarkup(row_width=1)
@@ -2467,8 +3112,8 @@ async def course_tasktype_menu(callback: types.CallbackQuery, state: FSMContext)
     await callback.message.edit_text(
         f"📝 <b>{course.name}</b> — vazifa turi\n\n"
         f"🧪 Test — studentlar faqat test yuboradi\n"
-        f"📋 Maxsus topshiriq — studentlar faqat fayl/rasm yuboradi\n"
-        f"🧪📋 Ikkalasi ham — studentlar ham test, ham maxsus topshiriq yubora oladi",
+        f"📋 Mock test — studentlar faqat fayl/rasm yuboradi\n"
+        f"🧪📋 Ikkalasi ham — studentlar ham test, ham mock test yubora oladi",
         parse_mode="HTML",
         reply_markup=keyboard,
     )
@@ -2508,7 +3153,7 @@ async def course_strategy_menu(callback: types.CallbackQuery, state: FSMContext)
     from base_app.models import Course
 
     course_id = int(callback.data.split("_")[-1])
-    course = await sync_to_async(Course.objects.get)(id=course_id)
+    course = await _load_course(course_id)
 
     keyboard = InlineKeyboardMarkup(row_width=1)
     for key, label in REGISTRATION_STRATEGY_LABELS.items():
@@ -2555,7 +3200,7 @@ async def course_manage_detail(callback: types.CallbackQuery, state: FSMContext)
 
     course_id = int(callback.data.split("_")[-1])
     try:
-        course = await sync_to_async(Course.objects.get)(id=course_id)
+        course = await _load_course(course_id)
     except Course.DoesNotExist:
         await callback.answer("❌ Kurs topilmadi.", show_alert=True)
         return
@@ -2583,12 +3228,53 @@ async def course_toggle_active(callback: types.CallbackQuery, state: FSMContext)
     from base_app.models import Course
 
     course_id = int(callback.data.split("_")[-1])
-    course = await sync_to_async(Course.objects.get)(id=course_id)
+    course = await _load_course(course_id)
     course.is_active = not course.is_active
     await sync_to_async(course.save)()
 
     await _render_course_detail(callback.message, course)
     await callback.answer("✅ Holat o'zgartirildi")
+
+
+@dp.callback_query_handler(lambda c: c.data.startswith("course_regtoggle_"), state="*")
+async def course_toggle_registration(callback: types.CallbackQuery, state: FSMContext):
+    if str(callback.from_user.id) not in ADMINS:
+        await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
+        return
+
+    from base_app.models import Course
+
+    course_id = int(callback.data.split("_")[-1])
+    course = await _load_course(course_id)
+    course.registration_open = not course.registration_open
+    await sync_to_async(course.save)(update_fields=['registration_open'])
+
+    await _render_course_detail(callback.message, course)
+    await callback.answer("🔓 Qabul ochildi" if course.registration_open else "🔒 Qabul yopildi")
+
+
+@dp.callback_query_handler(lambda c: c.data in ("course_regall_close", "course_regall_open"), state="*")
+async def course_registration_all(callback: types.CallbackQuery, state: FSMContext):
+    if str(callback.from_user.id) not in ADMINS:
+        await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
+        return
+
+    from base_app.models import Course
+
+    is_open = callback.data == "course_regall_open"
+    updated = await sync_to_async(
+        Course.objects.filter(is_active=True).update
+    )(registration_open=is_open)
+
+    try:
+        await callback.message.delete()
+    except Exception:
+        pass
+    await _render_course_list(callback.message)
+    await callback.answer(
+        f"{'🔓 Qabul ochildi' if is_open else '🔒 Qabul yopildi'}: {updated} ta faol kurs",
+        show_alert=True,
+    )
 
 
 @dp.callback_query_handler(lambda c: c.data.startswith("course_rename_"), state="*")
@@ -2623,13 +3309,66 @@ async def course_rename_finish(message: types.Message, state: FSMContext):
         await message.answer("❌ Bu nomli kurs allaqachon mavjud. Boshqa nom kiriting yoki /cancel")
         return
 
-    course = await sync_to_async(Course.objects.get)(id=course_id)
+    course = await _load_course(course_id)
     old_name = course.name
     course.name = new_name
     await sync_to_async(course.save)()
 
     await state.finish()
     await message.answer(f"✅ Kurs nomi o'zgartirildi: {old_name} → {new_name}")
+
+
+@dp.callback_query_handler(lambda c: c.data.startswith("course_setadmin_"), state="*")
+async def course_setadmin_start(callback: types.CallbackQuery, state: FSMContext):
+    if str(callback.from_user.id) not in ADMINS:
+        await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
+        return
+
+    course_id = int(callback.data.split("_")[-1])
+    await state.update_data(setadmin_course_id=course_id)
+    await ManageCourseState.waiting_for_admin_telegram_id.set()
+
+    await callback.message.answer(
+        "👤 Kurs admini qilib belgilamoqchi bo'lgan odamning Telegram ID raqamini yuboring:\n\n"
+        "❌ Bekor qilish uchun /cancel"
+    )
+    await callback.answer()
+
+
+@dp.message_handler(IsPrivate(), state=ManageCourseState.waiting_for_admin_telegram_id, user_id=ADMINS)
+async def course_setadmin_finish(message: types.Message, state: FSMContext):
+    new_admin_id = message.text.strip()
+    if not new_admin_id.isdigit():
+        await message.answer("❌ Telegram ID faqat raqamlardan iborat bo'lishi kerak. Qaytadan yuboring yoki /cancel")
+        return
+
+    from base_app.models import Course
+
+    data = await state.get_data()
+    course_id = data.get("setadmin_course_id")
+    course = await _load_course(course_id)
+    course.admin_telegram_id = new_admin_id
+    await sync_to_async(course.save)()
+
+    await state.finish()
+    await message.answer(f"✅ <b>{course.name}</b> kursining admini belgilandi: <code>{new_admin_id}</code>", parse_mode="HTML")
+
+
+@dp.callback_query_handler(lambda c: c.data.startswith("course_unsetadmin_"), state="*")
+async def course_unsetadmin(callback: types.CallbackQuery, state: FSMContext):
+    if str(callback.from_user.id) not in ADMINS:
+        await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
+        return
+
+    from base_app.models import Course
+
+    course_id = int(callback.data.split("_")[-1])
+    course = await _load_course(course_id)
+    course.admin_telegram_id = None
+    await sync_to_async(course.save)()
+
+    await _render_course_detail(callback.message, course)
+    await callback.answer("✅ Kurs admini olib tashlandi")
 
 
 @dp.callback_query_handler(lambda c: c.data.startswith("course_delete_confirm_"), state="*")
@@ -2641,7 +3380,7 @@ async def course_delete_confirm(callback: types.CallbackQuery, state: FSMContext
     course_id = int(callback.data.split("_")[-1])
     from base_app.models import Course
 
-    course = await sync_to_async(Course.objects.get)(id=course_id)
+    course = await _load_course(course_id)
 
     keyboard = InlineKeyboardMarkup(row_width=2)
     keyboard.add(
@@ -2667,7 +3406,7 @@ async def course_delete_execute(callback: types.CallbackQuery, state: FSMContext
     from base_app.models import Course, Group, Topic
 
     course_id = int(callback.data.split("_")[-1])
-    course = await sync_to_async(Course.objects.get)(id=course_id)
+    course = await _load_course(course_id)
     course_name = course.name
 
     try:
@@ -2690,13 +3429,11 @@ async def course_delete_execute(callback: types.CallbackQuery, state: FSMContext
 
 
 # --- YANGI MAVZU QO'SHISH ---
-@dp.message_handler(IsPrivate(), lambda msg: msg.text == "➕ Mavzu qo'shish", user_id=ADMINS)
-async def add_topic_start(message: types.Message):
+@dp.message_handler(IsPrivate(), IsAnyAdmin(), lambda msg: msg.text == "➕ Mavzu qo'shish")
+async def add_topic_start(message: types.Message, state: FSMContext, telegram_id=None):
     """Admin yangi mavzu qo'shish jarayonini boshlaydi"""
-    from base_app.models import Course
-    
-    # Barcha kurslarni olamiz
-    courses = await sync_to_async(list)(Course.objects.filter(is_active=True).order_by('name'))
+    telegram_id = telegram_id if telegram_id is not None else message.from_user.id
+    auto_course, courses = await resolve_course_selection(telegram_id)
 
     if not courses:
         keyboard = InlineKeyboardMarkup(row_width=1)
@@ -2709,17 +3446,14 @@ async def add_topic_start(message: types.Message):
             reply_markup=keyboard
         )
         return
-    
+
+    if auto_course:
+        await _start_add_topic_for_course(message, state, auto_course)
+        return
+
     # Kurs tanlash uchun inline keyboard
-    keyboard = InlineKeyboardMarkup(row_width=1)
-    for course in courses:
-        keyboard.add(
-            InlineKeyboardButton(
-                text=f"{course.name}",
-                callback_data=f"add_topic_course_{course.id}"
-            )
-        )
-    
+    keyboard = build_course_kb(courses, "add_topic_course_")
+
     await message.answer(
         "➕ Yangi mavzu qo'shish\n\n"
         "Birinchi navbatda, qaysi kurs uchun mavzu qo'shmoqchisiz?",
@@ -2727,33 +3461,38 @@ async def add_topic_start(message: types.Message):
     )
 
 
-@dp.callback_query_handler(lambda c: c.data.startswith("add_topic_course_"), state="*")
-async def course_selected_for_topic(callback: types.CallbackQuery, state: FSMContext):
-    """Admin kurs tanladi, endi mavzu nomini so'raymiz"""
-    if str(callback.from_user.id) not in ADMINS:
-        await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
-        return
-    
-    course_id = int(callback.data.split("_")[3])
-    
-    from base_app.models import Course
-    course = await sync_to_async(Course.objects.get)(id=course_id)
-    
-    await callback.message.edit_text(
+async def _start_add_topic_for_course(target, state: FSMContext, course):
+    text = (
         f"✅ Kurs tanlandi: {course.name}\n\n"
         f"📝 Endi mavzu nomini yuboring:\n\n"
         f"Masalan: 1-mavzu, 2-mavzu va h.k.\n\n"
         f"❌ Bekor qilish uchun /cancel"
     )
-    
-    # State ga course_id saqlaymiz
-    await state.update_data(course_id=course_id, course_name=course.name)
+    if isinstance(target, types.Message):
+        await target.answer(text)
+    else:
+        await target.edit_text(text)
+    await state.update_data(course_id=course.id, course_name=course.name)
     await AddTopicState.waiting_for_title.set()
-    
+
+
+@dp.callback_query_handler(lambda c: c.data.startswith("add_topic_course_"), state="*")
+async def course_selected_for_topic(callback: types.CallbackQuery, state: FSMContext):
+    """Admin kurs tanladi, endi mavzu nomini so'raymiz"""
+    course_id = int(callback.data.split("_")[3])
+
+    if not await is_course_admin_id(callback.from_user.id, course_id):
+        await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
+        return
+
+    from base_app.models import Course
+    course = await _load_course(course_id)
+
+    await _start_add_topic_for_course(callback.message, state, course)
     await callback.answer()
 
 
-@dp.message_handler(IsPrivate(), state=AddTopicState.waiting_for_title, user_id=ADMINS)
+@dp.message_handler(IsPrivate(), IsAnyAdmin(), state=AddTopicState.waiting_for_title)
 async def process_topic_title(message: types.Message, state: FSMContext):
     """Mavzu nomini qabul qilish va deadline so'rash"""
     title = message.text.strip()
@@ -2784,7 +3523,7 @@ async def process_topic_title(message: types.Message, state: FSMContext):
 @dp.callback_query_handler(lambda c: c.data == "skip_deadline", state=AddTopicState.waiting_for_title)
 async def skip_deadline(callback: types.CallbackQuery, state: FSMContext):
     """Deadline ni o'tkazib yuborish va show_detailed_results so'rash"""
-    if str(callback.from_user.id) not in ADMINS:
+    if not await is_any_admin(callback.from_user.id):
         await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
         return
 
@@ -2809,7 +3548,7 @@ async def skip_deadline(callback: types.CallbackQuery, state: FSMContext):
 @dp.callback_query_handler(lambda c: c.data == "set_deadline", state=AddTopicState.waiting_for_title)
 async def set_deadline_request(callback: types.CallbackQuery, state: FSMContext):
     """Deadline belgilash uchun so'rash"""
-    if str(callback.from_user.id) not in ADMINS:
+    if not await is_any_admin(callback.from_user.id):
         await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
         return
     
@@ -2827,7 +3566,7 @@ async def set_deadline_request(callback: types.CallbackQuery, state: FSMContext)
     await callback.answer()
 
 
-@dp.message_handler(IsPrivate(), state=AddTopicState.waiting_for_deadline, user_id=ADMINS)
+@dp.message_handler(IsPrivate(), IsAnyAdmin(), state=AddTopicState.waiting_for_deadline)
 async def process_deadline(message: types.Message, state: FSMContext):
     """Deadline ni qabul qilish va mavzuni yaratish"""
     deadline_text = message.text.strip()
@@ -2883,7 +3622,7 @@ async def process_deadline(message: types.Message, state: FSMContext):
 @dp.callback_query_handler(lambda c: c.data in ("detailed_yes", "detailed_no"), state=AddTopicState.waiting_for_detailed_results)
 async def process_detailed_results(callback: types.CallbackQuery, state: FSMContext):
     """show_detailed_results tanlash va mavzuni yaratish"""
-    if str(callback.from_user.id) not in ADMINS:
+    if not await is_any_admin(callback.from_user.id):
         await callback.answer("❌ Sizda bu huquq yo'q.", show_alert=True)
         return
 
@@ -2951,15 +3690,71 @@ _JOB_EXPLANATIONS = {
 }
 
 
+async def _reapply_job_key(job_key):
+    """ScheduleConfig'dan job_key uchun barcha (kurs + umumiy) joblarni qayta hisoblaydi."""
+    from django.db import close_old_connections
+
+    def _run():
+        close_old_connections()
+        reapply_job_key(job_key)
+    await sync_to_async(_run)()
+
+
 async def settings_menu(callback: types.CallbackQuery):
-    if str(callback.from_user.id) not in ADMINS:
+    if not await is_any_admin(callback.from_user.id):
         await callback.answer("❌ Ruxsat yo'q.", show_alert=True)
         return
 
+    auto_course, courses = await resolve_course_selection(callback.from_user.id)
+    if is_superadmin(callback.from_user.id):
+        kb = InlineKeyboardMarkup(row_width=1)
+        kb.add(InlineKeyboardButton("🌐 Umumiy (standart)", callback_data="asettcourse:0"))
+        for c in courses:
+            kb.add(InlineKeyboardButton(f"📚 {c.name}", callback_data=f"asettcourse:{c.id}"))
+        kb.add(InlineKeyboardButton("🔙 Orqaga", callback_data="admin_back"))
+        await callback.message.edit_text(
+            "⚙️ <b>Sozlamalar</b>\n\nQaysi kurs uchun (yoki umumiy standart) sozlamoqchisiz?",
+            reply_markup=kb, parse_mode="HTML"
+        )
+        await callback.answer()
+        return
+
+    if not courses:
+        await callback.answer("❌ Sizga hech qanday kurs biriktirilmagan.", show_alert=True)
+        return
+    if auto_course:
+        await _render_settings_job_list(callback, auto_course.id)
+    else:
+        kb = InlineKeyboardMarkup(row_width=1)
+        for c in courses:
+            kb.add(InlineKeyboardButton(f"📚 {c.name}", callback_data=f"asettcourse:{c.id}"))
+        kb.add(InlineKeyboardButton("🔙 Orqaga", callback_data="admin_back"))
+        await callback.message.edit_text(
+            "⚙️ <b>Sozlamalar</b>\n\nQaysi kursingiz uchun sozlamoqchisiz?",
+            reply_markup=kb, parse_mode="HTML"
+        )
+    await callback.answer()
+
+
+@dp.callback_query_handler(lambda c: c.data.startswith("asettcourse:"))
+async def settings_course_selected(callback: types.CallbackQuery):
+    course_id = int(callback.data.split(":", 1)[1])
+    if course_id == 0:
+        if not is_superadmin(callback.from_user.id):
+            await callback.answer("❌ Ruxsat yo'q.", show_alert=True)
+            return
+    elif not await is_course_admin_id(callback.from_user.id, course_id):
+        await callback.answer("❌ Ruxsat yo'q.", show_alert=True)
+        return
+    await _render_settings_job_list(callback, course_id)
+    await callback.answer()
+
+
+async def _render_settings_job_list(callback: types.CallbackQuery, course_id: int):
     from base_app.models import ScheduleConfig, WeeklyReportSetting
-    configs = await sync_to_async(list)(ScheduleConfig.objects.all())
+
+    configs = await sync_to_async(list)(ScheduleConfig.objects.filter(course_id=(course_id or None)))
     config_map = {c.job_key: c for c in configs}
-    weekly_setting = await sync_to_async(WeeklyReportSetting.objects.first)()
 
     kb = InlineKeyboardMarkup(row_width=1)
     for job_key, label in JOB_LABELS.items():
@@ -2971,65 +3766,91 @@ async def settings_menu(callback: types.CallbackQuery):
             enabled, weekdays, hour, minute = True, d['weekdays'], d['hour'], d['minute']
         status = "✅" if enabled else "🚫"
         btn_text = f"{status} {label} — {days_str_to_label(weekdays)} {hour:02d}:{minute:02d}"
-        kb.add(InlineKeyboardButton(btn_text, callback_data=f"sjob:{job_key}"))
+        kb.add(InlineKeyboardButton(btn_text, callback_data=f"sjob:{job_key}:{course_id}"))
 
-    kb.add(InlineKeyboardButton(f"📄 Haftalik PDF — {_pdf_setting_label(weekly_setting)}", callback_data="spdf"))
-    kb.add(InlineKeyboardButton("🔥 Oylik streak rejimi", callback_data="sstreak"))
-    kb.add(InlineKeyboardButton("🔙 Orqaga", callback_data="admin_back"))
+    if course_id == 0:
+        weekly_setting = await sync_to_async(WeeklyReportSetting.objects.first)()
+        kb.add(InlineKeyboardButton(f"📄 Haftalik PDF — {_pdf_setting_label(weekly_setting)}", callback_data="spdf"))
+        kb.add(InlineKeyboardButton("🔥 Oylik streak rejimi", callback_data="sstreak"))
 
+    kb.add(InlineKeyboardButton("🔙 Orqaga", callback_data="admin_menu_settings"))
+
+    scope_label = "🌐 Umumiy (standart)" if course_id == 0 else ""
     await callback.message.edit_text(
-        "⚙️ <b>Sozlamalar</b>\n\nKerakli vazifani tanlang:",
+        f"⚙️ <b>Sozlamalar</b> {scope_label}\n\nKerakli vazifani tanlang:",
         reply_markup=kb, parse_mode="HTML"
     )
-    await callback.answer()
 
 
-async def _render_job_detail(callback: types.CallbackQuery, job_key: str):
+async def _render_job_detail(callback: types.CallbackQuery, job_key: str, course_id: int):
     from base_app.models import ScheduleConfig
-    cfg = await sync_to_async(ScheduleConfig.objects.filter(job_key=job_key).first)()
+    cfg = await sync_to_async(ScheduleConfig.objects.filter(job_key=job_key, course_id=(course_id or None)).first)()
     if cfg:
         enabled, weekdays, hour, minute = cfg.enabled, cfg.weekdays, cfg.hour, cfg.minute
+        own = True
     else:
         d = DEFAULT_SCHEDULE[job_key]
         enabled, weekdays, hour, minute = True, d['weekdays'], d['hour'], d['minute']
+        own = False
 
     status_lbl = "✅ Yoqilgan" if enabled else "🚫 O'chirilgan"
+    inherited_note = "\n<i>(hozircha umumiy/standart sozlamadan meros olinmoqda)</i>" if (course_id and not own) else ""
     text = (
         f"{JOB_LABELS[job_key]}\n\n"
         f"Holat: {status_lbl}\n"
         f"Kunlar: {days_str_to_label(weekdays)}\n"
-        f"Vaqt: {hour:02d}:{minute:02d}\n\n"
+        f"Vaqt: {hour:02d}:{minute:02d}{inherited_note}\n\n"
         f"{_JOB_EXPLANATIONS[job_key]}"
     )
     kb = InlineKeyboardMarkup(row_width=1)
     toggle_lbl = "🚫 O'chirish" if enabled else "✅ Yoqish"
-    kb.add(InlineKeyboardButton(toggle_lbl, callback_data=f"stoggle:{job_key}"))
-    kb.add(InlineKeyboardButton("📅 Kunlarni o'zgartirish", callback_data=f"sdays:{job_key}"))
-    kb.add(InlineKeyboardButton("🕐 Vaqtni o'zgartirish", callback_data=f"stime:{job_key}"))
-    kb.add(InlineKeyboardButton("🔙 Orqaga", callback_data="admin_menu_settings"))
+    kb.add(InlineKeyboardButton(toggle_lbl, callback_data=f"stoggle:{job_key}:{course_id}"))
+    kb.add(InlineKeyboardButton("📅 Kunlarni o'zgartirish", callback_data=f"sdays:{job_key}:{course_id}"))
+    kb.add(InlineKeyboardButton("🕐 Vaqtni o'zgartirish", callback_data=f"stime:{job_key}:{course_id}"))
+    kb.add(InlineKeyboardButton("🔙 Orqaga", callback_data=f"asettcourse:{course_id}"))
 
     await callback.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
 
 
 @dp.callback_query_handler(lambda c: c.data.startswith("sjob:"))
 async def settings_job_detail(callback: types.CallbackQuery, state: FSMContext):
-    if str(callback.from_user.id) not in ADMINS:
+    await state.finish()
+    _, job_key, course_id_str = callback.data.split(":", 2)
+    course_id = int(course_id_str)
+    if not await _is_settings_admin(callback.from_user.id, course_id):
         await callback.answer("❌ Ruxsat yo'q.", show_alert=True)
         return
-    await state.finish()
-    job_key = callback.data.split(":", 1)[1]
-    await _render_job_detail(callback, job_key)
+    await _render_job_detail(callback, job_key, course_id)
     await callback.answer()
 
 
-async def _get_or_default_cfg(job_key):
+async def _is_settings_admin(telegram_id, course_id: int) -> bool:
+    if course_id == 0:
+        return is_superadmin(telegram_id)
+    return await is_course_admin_id(telegram_id, course_id)
+
+
+async def _get_or_default_cfg(job_key, course_id: int):
     from base_app.models import ScheduleConfig
-    d = DEFAULT_SCHEDULE[job_key]
 
     def _get():
-        cfg, _ = ScheduleConfig.objects.get_or_create(job_key=job_key, defaults={
-            'enabled': True, 'weekdays': d['weekdays'], 'hour': d['hour'], 'minute': d['minute'],
-        })
+        from django.db import close_old_connections
+        close_old_connections()
+        cfg = ScheduleConfig.objects.filter(job_key=job_key, course_id=(course_id or None)).first()
+        if cfg:
+            return cfg
+        base = None
+        if course_id:
+            base = ScheduleConfig.objects.filter(job_key=job_key, course__isnull=True).first()
+        if base:
+            weekdays, hour, minute, enabled = base.weekdays, base.hour, base.minute, base.enabled
+        else:
+            d = DEFAULT_SCHEDULE[job_key]
+            weekdays, hour, minute, enabled = d['weekdays'], d['hour'], d['minute'], True
+        cfg, _ = ScheduleConfig.objects.get_or_create(
+            job_key=job_key, course_id=(course_id or None),
+            defaults={'enabled': enabled, 'weekdays': weekdays, 'hour': hour, 'minute': minute},
+        )
         return cfg
     return await sync_to_async(_get)()
 
@@ -3038,11 +3859,12 @@ async def _get_or_default_cfg(job_key):
 
 @dp.callback_query_handler(lambda c: c.data.startswith("stoggle:"))
 async def settings_toggle_ask(callback: types.CallbackQuery):
-    if str(callback.from_user.id) not in ADMINS:
+    _, job_key, course_id_str = callback.data.split(":", 2)
+    course_id = int(course_id_str)
+    if not await _is_settings_admin(callback.from_user.id, course_id):
         await callback.answer("❌ Ruxsat yo'q.", show_alert=True)
         return
-    job_key = callback.data.split(":", 1)[1]
-    cfg = await _get_or_default_cfg(job_key)
+    cfg = await _get_or_default_cfg(job_key, course_id)
 
     if cfg.enabled:
         text = (
@@ -3059,8 +3881,8 @@ async def settings_toggle_ask(callback: types.CallbackQuery):
         )
     kb = InlineKeyboardMarkup(row_width=2)
     kb.add(
-        InlineKeyboardButton("✅ Ha", callback_data=f"stoggleapply:{job_key}"),
-        InlineKeyboardButton("❌ Yo'q", callback_data=f"sjob:{job_key}"),
+        InlineKeyboardButton("✅ Ha", callback_data=f"stoggleapply:{job_key}:{course_id}"),
+        InlineKeyboardButton("❌ Yo'q", callback_data=f"sjob:{job_key}:{course_id}"),
     )
     await callback.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
     await callback.answer()
@@ -3068,11 +3890,12 @@ async def settings_toggle_ask(callback: types.CallbackQuery):
 
 @dp.callback_query_handler(lambda c: c.data.startswith("stoggleapply:"))
 async def settings_toggle_apply(callback: types.CallbackQuery):
-    if str(callback.from_user.id) not in ADMINS:
+    _, job_key, course_id_str = callback.data.split(":", 2)
+    course_id = int(course_id_str)
+    if not await _is_settings_admin(callback.from_user.id, course_id):
         await callback.answer("❌ Ruxsat yo'q.", show_alert=True)
         return
-    job_key = callback.data.split(":", 1)[1]
-    cfg = await _get_or_default_cfg(job_key)
+    cfg = await _get_or_default_cfg(job_key, course_id)
 
     def _flip():
         from django.db import close_old_connections
@@ -3080,42 +3903,40 @@ async def settings_toggle_apply(callback: types.CallbackQuery):
         cfg.enabled = not cfg.enabled
         cfg.save(update_fields=['enabled'])
         return cfg
-    cfg = await sync_to_async(_flip)()
+    await sync_to_async(_flip)()
 
-    if cfg.enabled:
-        apply_job(job_key, cfg.weekdays, cfg.hour, cfg.minute)
-    else:
-        remove_job(job_key)
+    await _reapply_job_key(job_key)
 
     await callback.answer("✅ Saqlandi")
-    await _render_job_detail(callback, job_key)
+    await _render_job_detail(callback, job_key, course_id)
 
 
 # --- Kunlarni o'zgartirish ---
 
-async def _render_days_kb(callback: types.CallbackQuery, job_key: str, selected: list):
+async def _render_days_kb(callback: types.CallbackQuery, job_key: str, course_id: int, selected: list):
     kb = InlineKeyboardMarkup(row_width=2)
     for day in DAY_ORDER:
         mark = "✅" if day in selected else "☐"
         kb.add(InlineKeyboardButton(f"{mark} {DAY_LABELS[day]}", callback_data=f"sdaytoggle:{day}"))
     kb.add(InlineKeyboardButton("➡️ Davom etish", callback_data="sdayconfirm"))
-    kb.add(InlineKeyboardButton("🔙 Bekor qilish", callback_data=f"sjob:{job_key}"))
+    kb.add(InlineKeyboardButton("🔙 Bekor qilish", callback_data=f"sjob:{job_key}:{course_id}"))
     text = f"{JOB_LABELS[job_key]}\n\nQaysi kunlarda ishlashini tanlang (kamida 1 ta):"
     await callback.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
 
 
 @dp.callback_query_handler(lambda c: c.data.startswith("sdays:"))
 async def settings_days_start(callback: types.CallbackQuery, state: FSMContext):
-    if str(callback.from_user.id) not in ADMINS:
+    _, job_key, course_id_str = callback.data.split(":", 2)
+    course_id = int(course_id_str)
+    if not await _is_settings_admin(callback.from_user.id, course_id):
         await callback.answer("❌ Ruxsat yo'q.", show_alert=True)
         return
-    job_key = callback.data.split(":", 1)[1]
-    cfg = await _get_or_default_cfg(job_key)
+    cfg = await _get_or_default_cfg(job_key, course_id)
     selected = [d for d in cfg.weekdays.split(',') if d] if cfg.weekdays else list(DAY_ORDER)
 
-    await state.update_data(settings_job_key=job_key, settings_selected_days=selected)
+    await state.update_data(settings_job_key=job_key, settings_course_id=course_id, settings_selected_days=selected)
     await SettingsState.waiting_for_days_selection.set()
-    await _render_days_kb(callback, job_key, selected)
+    await _render_days_kb(callback, job_key, course_id, selected)
     await callback.answer()
 
 
@@ -3124,13 +3945,14 @@ async def settings_days_toggle(callback: types.CallbackQuery, state: FSMContext)
     day = callback.data.split(":", 1)[1]
     data = await state.get_data()
     job_key = data.get('settings_job_key')
+    course_id = data.get('settings_course_id', 0)
     selected = list(data.get('settings_selected_days', []))
     if day in selected:
         selected.remove(day)
     else:
         selected.append(day)
     await state.update_data(settings_selected_days=selected)
-    await _render_days_kb(callback, job_key, selected)
+    await _render_days_kb(callback, job_key, course_id, selected)
     await callback.answer()
 
 
@@ -3138,12 +3960,13 @@ async def settings_days_toggle(callback: types.CallbackQuery, state: FSMContext)
 async def settings_days_confirm(callback: types.CallbackQuery, state: FSMContext):
     data = await state.get_data()
     job_key = data.get('settings_job_key')
+    course_id = data.get('settings_course_id', 0)
     selected = data.get('settings_selected_days', [])
     if not selected:
         await callback.answer("⚠️ Kamida 1 ta kun tanlang!", show_alert=True)
         return
 
-    cfg = await _get_or_default_cfg(job_key)
+    cfg = await _get_or_default_cfg(job_key, course_id)
     old_days = days_str_to_label(cfg.weekdays)
     new_days_str = ",".join(d for d in DAY_ORDER if d in selected)
     new_days = days_str_to_label(new_days_str)
@@ -3159,7 +3982,7 @@ async def settings_days_confirm(callback: types.CallbackQuery, state: FSMContext
     kb = InlineKeyboardMarkup(row_width=2)
     kb.add(
         InlineKeyboardButton("✅ Ha", callback_data="sdayapply"),
-        InlineKeyboardButton("❌ Yo'q", callback_data=f"sjob:{job_key}"),
+        InlineKeyboardButton("❌ Yo'q", callback_data=f"sjob:{job_key}:{course_id}"),
     )
     await callback.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
     await callback.answer()
@@ -3169,9 +3992,10 @@ async def settings_days_confirm(callback: types.CallbackQuery, state: FSMContext
 async def settings_days_apply(callback: types.CallbackQuery, state: FSMContext):
     data = await state.get_data()
     job_key = data.get('settings_job_key')
+    course_id = data.get('settings_course_id', 0)
     new_days_str = data.get('settings_new_days', '')
 
-    cfg = await _get_or_default_cfg(job_key)
+    cfg = await _get_or_default_cfg(job_key, course_id)
 
     def _save():
         from django.db import close_old_connections
@@ -3179,25 +4003,25 @@ async def settings_days_apply(callback: types.CallbackQuery, state: FSMContext):
         cfg.weekdays = new_days_str
         cfg.save(update_fields=['weekdays'])
         return cfg
-    cfg = await sync_to_async(_save)()
+    await sync_to_async(_save)()
 
-    if cfg.enabled:
-        apply_job(job_key, cfg.weekdays, cfg.hour, cfg.minute)
+    await _reapply_job_key(job_key)
 
     await state.finish()
     await callback.answer("✅ Saqlandi")
-    await _render_job_detail(callback, job_key)
+    await _render_job_detail(callback, job_key, course_id)
 
 
 # --- Vaqtni o'zgartirish ---
 
 @dp.callback_query_handler(lambda c: c.data.startswith("stime:"))
 async def settings_time_start(callback: types.CallbackQuery, state: FSMContext):
-    if str(callback.from_user.id) not in ADMINS:
+    _, job_key, course_id_str = callback.data.split(":", 2)
+    course_id = int(course_id_str)
+    if not await _is_settings_admin(callback.from_user.id, course_id):
         await callback.answer("❌ Ruxsat yo'q.", show_alert=True)
         return
-    job_key = callback.data.split(":", 1)[1]
-    await state.update_data(settings_job_key=job_key)
+    await state.update_data(settings_job_key=job_key, settings_course_id=course_id)
     await SettingsState.waiting_for_time_input.set()
     await callback.message.edit_text(
         f"{JOB_LABELS[job_key]}\n\n"
@@ -3207,10 +4031,8 @@ async def settings_time_start(callback: types.CallbackQuery, state: FSMContext):
     await callback.answer()
 
 
-@dp.message_handler(state=SettingsState.waiting_for_time_input)
+@dp.message_handler(IsAnyAdmin(), state=SettingsState.waiting_for_time_input)
 async def settings_time_input(message: types.Message, state: FSMContext):
-    if str(message.from_user.id) not in ADMINS:
-        return
     text = message.text.strip() if message.text else ''
     if text == '/cancel':
         await state.finish()
@@ -3226,7 +4048,8 @@ async def settings_time_input(message: types.Message, state: FSMContext):
 
     data = await state.get_data()
     job_key = data.get('settings_job_key')
-    cfg = await _get_or_default_cfg(job_key)
+    course_id = data.get('settings_course_id', 0)
+    cfg = await _get_or_default_cfg(job_key, course_id)
 
     await state.update_data(settings_new_hour=hour, settings_new_minute=minute)
 
@@ -3239,7 +4062,7 @@ async def settings_time_input(message: types.Message, state: FSMContext):
     kb = InlineKeyboardMarkup(row_width=2)
     kb.add(
         InlineKeyboardButton("✅ Ha", callback_data="stimeapply"),
-        InlineKeyboardButton("❌ Yo'q", callback_data=f"sjob:{job_key}"),
+        InlineKeyboardButton("❌ Yo'q", callback_data=f"sjob:{job_key}:{course_id}"),
     )
     await message.answer(text_out, reply_markup=kb, parse_mode="HTML")
 
@@ -3248,10 +4071,11 @@ async def settings_time_input(message: types.Message, state: FSMContext):
 async def settings_time_apply(callback: types.CallbackQuery, state: FSMContext):
     data = await state.get_data()
     job_key = data.get('settings_job_key')
+    course_id = data.get('settings_course_id', 0)
     hour = data.get('settings_new_hour')
     minute = data.get('settings_new_minute')
 
-    cfg = await _get_or_default_cfg(job_key)
+    cfg = await _get_or_default_cfg(job_key, course_id)
 
     def _save():
         from django.db import close_old_connections
@@ -3260,14 +4084,13 @@ async def settings_time_apply(callback: types.CallbackQuery, state: FSMContext):
         cfg.minute = minute
         cfg.save(update_fields=['hour', 'minute'])
         return cfg
-    cfg = await sync_to_async(_save)()
+    await sync_to_async(_save)()
 
-    if cfg.enabled:
-        apply_job(job_key, cfg.weekdays, cfg.hour, cfg.minute)
+    await _reapply_job_key(job_key)
 
     await state.finish()
     await callback.answer("✅ Saqlandi")
-    await _render_job_detail(callback, job_key)
+    await _render_job_detail(callback, job_key, course_id)
 
 
 # --- Haftalik PDF sozlamasi (oxirgi 10 ta / aniq oy / avtomatik joriy oy) ---

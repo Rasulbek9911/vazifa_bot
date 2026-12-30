@@ -1,0 +1,221 @@
+{% extends "dashboard/_base.html" %}
+{% load base_extras %}
+{% block title %}AI Tahlil{% endblock %}
+{% block content %}
+<style>
+  .ai-sub { color:var(--mu); margin:2px 0 0; }
+  .ai-meta { display:flex; gap:16px; flex-wrap:wrap; align-items:center; padding:12px 18px; margin-top:14px; }
+  .ai-meta b { color:var(--tx); }
+  .pill { display:inline-flex; align-items:center; gap:6px; padding:2px 10px; border-radius:99px; font-size:12px; font-weight:600; background:var(--sf2); color:var(--mu); }
+  .pill.ok { background:var(--oks); color:var(--ok); } .pill.er { background:var(--ers); color:var(--er); } .pill.wa { background:var(--was); color:var(--wa); }
+  .pill.in { background:var(--acs); color:var(--ac); }
+  .ai-hero { border-color:var(--ac); margin-top:16px; }
+  .ai-hero p { font-size:15px; line-height:1.55; margin:0 0 14px; }
+  .ai-2 { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:28px; }
+  .ai-rs { display:flex; flex-direction:column; gap:14px; margin-top:10px; }
+  .ai-rs .t { display:flex; justify-content:space-between; gap:10px; font-size:13.5px; }
+  .ai-rs small { color:var(--mu); display:block; font-size:12px; margin-top:2px; }
+  .trk { height:8px; border-radius:99px; background:var(--sf2); overflow:hidden; margin-top:6px; }
+  .trk u { display:block; height:100%; border-radius:99px; background:var(--ac); }
+  .trk u.e { background:var(--er); } .trk u.w { background:var(--wa); } .trk u.o { background:var(--ok); }
+  .ai-rec { display:flex; flex-direction:column; gap:10px; margin-top:10px; }
+  .ai-rec div { display:flex; gap:10px; align-items:flex-start; font-size:13.5px; }
+  .ai-grid { display:grid; grid-template-columns:minmax(0,1.6fr) minmax(0,1fr); gap:16px; margin-top:16px; }
+  .ai-grid2 { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:16px; margin-top:16px; }
+  .ai-cols { display:flex; align-items:flex-end; gap:14px; height:190px; padding-top:8px; }
+  .ai-col { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:flex-end; gap:6px; height:100%; min-width:0; }
+  .ai-col i { display:block; width:100%; max-width:46px; border-radius:8px 8px 3px 3px; background:var(--acs); }
+  .ai-col.cur i { background:var(--ac); }
+  .ai-col b { font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .ai-col span { font-size:11.5px; color:var(--mu); text-align:center; }
+  .ai-hours { display:flex; align-items:flex-end; gap:3px; height:76px; margin-top:18px; }
+  .ai-hours i { flex:1; border-radius:3px; background:var(--ac); }
+  .ai-seg { display:grid; grid-template-columns:minmax(120px,190px) 1fr auto; gap:12px; align-items:center; padding:7px 0; }
+  .ai-note { border-radius:12px; padding:12px 14px; background:var(--was); color:var(--wa); margin-bottom:12px; font-size:13.5px; }
+  .ai-chips { display:flex; gap:8px; flex-wrap:wrap; }
+  .ai-chip { display:inline-flex; gap:6px; align-items:center; min-height:34px; padding:0 12px; border-radius:99px; border:1px solid var(--bd); background:var(--sf); color:var(--tx); font-size:13px; font-weight:500; cursor:pointer; }
+  .ai-chip em { font-style:normal; font-weight:700; color:var(--mu); }
+  .ai-ask { display:flex; gap:8px; margin-top:12px; }
+  .ai-ask input { flex:1; }
+  .ai-answer { margin-top:12px; padding:12px 14px; border-radius:12px; background:var(--acs); white-space:pre-wrap; display:none; }
+  .ai-err { color:var(--er); margin-top:10px; display:none; }
+  .ai-spin { display:none; color:var(--mu); margin-top:10px; }
+  @media (max-width:1100px) { .ai-grid, .ai-grid2, .ai-2 { grid-template-columns:minmax(0,1fr); gap:16px; } }
+  @media (max-width:520px) { .ai-seg { grid-template-columns:1fr auto; } .ai-seg .trk { grid-column:1 / -1; order:3; } }
+</style>
+
+{% if not courses %}
+  <div class="card" style="margin-top:20px">Tahlil uchun faol kurs va mavzu topilmadi.</div>
+{% else %}
+<div class="head">
+  <div><h2 style="font-size:20px"><i class="bi bi-stars"></i> AI Tahlil</h2><p class="ai-sub">Uy vazifasi bajarilishi: sabablar, faollik va tavsiyalar</p></div>
+  <form method="get" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+    <select name="course" onchange="this.form.submit()">{% for c in courses %}<option value="{{ c.id }}" {% if c.id == course.id %}selected{% endif %}>{{ c.name }}</option>{% endfor %}</select>
+    <select name="days" onchange="this.form.submit()">
+      <option value="7" {% if days == 7 %}selected{% endif %}>Oxirgi 7 kun</option>
+      <option value="14" {% if days == 14 %}selected{% endif %}>Oxirgi 14 kun</option>
+      <option value="30" {% if days == 30 %}selected{% endif %}>Oxirgi 30 kun</option>
+    </select>
+    <button type="button" class="btn pink" id="runBtn" onclick="runAnalysis()"><i class="bi bi-stars"></i> Tahlilni yangilash</button>
+  </form>
+</div>
+
+<div class="card ai-meta">
+  <span class="muted">Oxirgi tahlil: <b>{% if report %}{{ report.created_at|date:"d.m.Y H:i" }} · {{ report.model_name }}{% else %}hali yo'q{% endif %}</b></span>
+  <span style="flex:1"></span>
+  <span class="muted">Bugun <b>{{ used_today }} / {{ daily_limit }}</b> so'rov</span>
+  <span class="muted">Bu oy <b>${{ spend }} / ${{ budget }}</b></span>
+  <span class="pill ok">Ism va telefon yuborilmaydi</span>
+</div>
+<div class="ai-spin" id="aiSpin"><i class="bi bi-hourglass-split"></i> Gemini tahlil qilyapti, 30–90 soniya kuting...</div>
+<div class="ai-err" id="aiErr"></div>
+
+<section class="card ai-hero">
+  <div class="ch" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
+    <h2><i class="bi bi-stars"></i> Asosiy xulosa</h2>
+    {% if rep %}<span class="muted">ishonch: {{ rep.ishonch|default:"—" }}</span>{% endif %}
+  </div>
+  {% if rep %}
+    <p>{{ rep.xulosa }}</p>
+    <div class="ai-2">
+      <div>
+        <b style="font-size:13px">Ehtimoliy sabablar</b>
+        <div class="ai-rs">
+          {% for s in rep.sabablar %}
+          <div><div class="t"><span>{{ s.nom }}</span><b>{{ s.ehtimol }}%</b></div>
+            <div class="trk"><u class="{% if s.ehtimol >= 70 %}e{% elif s.ehtimol >= 45 %}w{% endif %}" style="width:{{ s.ehtimol }}%"></u></div>
+            {% if s.dalil %}<small>{{ s.dalil }}</small>{% endif %}</div>
+          {% endfor %}
+        </div>
+      </div>
+      <div>
+        <b style="font-size:13px">Tavsiyalar</b>
+        <div class="ai-rec">
+          {% for t in rep.tavsiyalar %}<div><span class="pill in">{{ t.ustuvorlik|default:forloop.counter }}</span><span>{{ t.matn }}</span></div>{% endfor %}
+        </div>
+        {% if rep.yetishmayotgan_malumot %}
+        <div class="ai-note" style="margin-top:16px"><b>Aniqroq tahlil uchun kerak:</b>
+          <ul style="margin:6px 0 0;padding-left:18px">{% for m in rep.yetishmayotgan_malumot %}<li>{{ m }}</li>{% endfor %}</ul></div>
+        {% endif %}
+      </div>
+    </div>
+    {% if rep.segmentlar %}<p class="muted" style="margin:14px 0 0">{{ rep.segmentlar }}</p>{% endif %}
+  {% else %}
+    <p class="muted" style="margin:0">Hali tahlil qilinmagan. «Tahlilni yangilash» tugmasini bosing — Gemini quyidagi raqamlar asosida sabablar va tavsiyalar beradi.</p>
+  {% endif %}
+</section>
+
+<div class="tiles" style="margin-top:16px">
+  <div class="tile"><span>Faol ({{ days }} kun)</span><b>{{ snap.faollik.oxirgi_davrda_faol }}</b><span>{{ snap.talabalar_soni }} talabadan</span></div>
+  <div class="tile"><span>Hech qachon boshlamagan</span><b>{{ snap.faollik.hech_qachon_boshlamagan }}</b><span>operator ro'yxatida</span></div>
+  <div class="tile"><span>Eng faol kun</span><b>{{ vm.peak_day.n|default:"—" }}</b><span>{{ vm.peak_day.v|default:0 }} ta topshiriq (28 kun)</span></div>
+  <div class="tile pink"><span>Eng faol soat</span><b>{{ vm.peak_hour.h|default:"—" }}:00</b><span>{{ vm.peak_hour.v|default:0 }} ta topshiriq</span></div>
+</div>
+
+<div class="ai-grid">
+  <section class="card">
+    <div class="ch"><h2>Mavzular bo'yicha bajarilish</h2></div>
+    <div class="ai-cols">
+      {% for t in vm.topics %}
+      <div class="ai-col {% if t.last %}cur{% endif %}"><b>{{ t.foiz }}%</b><i style="height:{{ t.h }}px"></i><span>{{ t.nomi }}</span>
+        {% if t.ortacha_ball_foizi != None %}<span style="font-size:10.5px">ball {{ t.ortacha_ball_foizi }}%</span>{% endif %}</div>
+      {% endfor %}
+    </div>
+    <div class="muted" style="margin-top:10px">Ustun — mavzu topshirgan talabalar ulushi; «ball» — topshirilgan testlarning o'rtacha to'g'ri javob ulushi. Oxirgi mavzu davom etayotgan bo'lishi mumkin.</div>
+  </section>
+  <section class="card">
+    <div class="ch"><h2>Faollik: kun va soat</h2><span class="muted">oxirgi 28 kun</span></div>
+    <div class="ai-cols" style="height:150px">
+      {% for d in vm.days %}<div class="ai-col {% if d.top %}cur{% endif %}"><b>{{ d.v }}</b><i style="height:{{ d.h }}px"></i><span>{{ d.n }}</span></div>{% endfor %}
+    </div>
+    <div class="ai-hours">{% for h in vm.hours %}<i title="{{ h.h }}:00 — {{ h.v }}" style="height:{{ h.ph }}px;opacity:{{ h.op }}"></i>{% endfor %}</div>
+    <div style="display:flex;justify-content:space-between" class="muted"><span>00:00</span><span>12:00</span><span>23:00</span></div>
+  </section>
+</div>
+
+<div class="ai-grid2">
+  <section class="card">
+    <div class="ch"><h2>Talabalar segmentlari</h2><span class="muted">nechta mavzu topshirgan</span></div>
+    {% for s in vm.segs %}
+    <div class="ai-seg"><span>{{ s.name }}</span><div class="trk" style="margin:0"><u class="{{ s.cls }}" style="width:{{ s.w }}%"></u></div><b>{{ s.v }}</b></div>
+    {% endfor %}
+    {% if snap.tolov_bogliqligi %}<p class="muted" style="margin:12px 0 0">To'lov qilganlar: faol talabalarda {{ snap.tolov_bogliqligi.faol_talabalardan_tolov_qilgan_foiz }}%, nofaollarda {{ snap.tolov_bogliqligi.nofaol_talabalardan_tolov_qilgan_foiz }}%.</p>{% endif %}
+  </section>
+  <section class="card">
+    <div class="ch"><h2>Operatorlar yig'gan sabablar</h2><span class="muted">qo'ng'iroq natijasidan</span></div>
+    {% if not has_reasons %}
+      <div class="ai-note"><b>Hozircha sabab belgilanmagan.</b> Operator «Qo'ng'iroqlar» oynasida «Nega bajarmadi?» ni tanlay boshlagach, bu blok to'ladi va AI aniqroq xulosa beradi.</div>
+    {% endif %}
+    <div class="ai-chips">
+      {% for v, l in call_reasons %}<span class="ai-chip">{{ l }} <em>{{ reasons|dict_get:v|default:"0" }}</em></span>{% endfor %}
+    </div>
+  </section>
+</div>
+
+<div class="ai-grid2">
+  <section class="card">
+    <div class="ch"><h2>Guruhlar va operatorlar</h2><span class="muted">{{ snap.guruhlar_oxirgi_mavzu.mavzu }} — eng past</span></div>
+    <table>
+      <tbody>
+      {% for g in snap.guruhlar_oxirgi_mavzu.eng_past %}
+        <tr><td><b>{{ g.guruh }}</b><div class="muted">{{ g.operator }}</div></td>
+          <td style="width:40%"><div class="trk" style="margin:0"><u class="e" style="width:{{ g.foiz }}%"></u></div></td>
+          <td style="text-align:right"><b>{{ g.foiz }}%</b></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </section>
+  <section class="card">
+    <div class="ch"><h2><i class="bi bi-chat-dots"></i> AI ga savol bering</h2><span class="muted">tahlil ma'lumotlari asosida</span></div>
+    <div class="ai-chips">
+      <button type="button" class="ai-chip" onclick="askQ(this.textContent)">Nega oxirgi mavzu past?</button>
+      <button type="button" class="ai-chip" onclick="askQ(this.textContent)">Qaysi guruhga e'tibor berish kerak?</button>
+      <button type="button" class="ai-chip" onclick="askQ(this.textContent)">Yuklama kamaytirilsa nima o'zgaradi?</button>
+    </div>
+    <div class="ai-ask"><input type="text" id="askInput" placeholder="Savolingizni yozing..." maxlength="400"
+      onkeydown="if(event.key==='Enter'){askQ(this.value)}"><button class="btn pink" onclick="askQ(document.getElementById('askInput').value)"><i class="bi bi-send"></i></button></div>
+    <div class="ai-answer" id="askAnswer"></div>
+  </section>
+</div>
+
+{% if history %}
+<section class="card" style="margin-top:16px">
+  <div class="ch"><h2>Oldingi tahlillar</h2></div>
+  {% for h in history %}<div class="row"><span>{{ h.created_at|date:"d.m.Y H:i" }} · {{ h.get_status_display }}{% if h.error %} · <span class="muted">{{ h.error }}</span>{% endif %}</span><span class="muted">{{ h.model_name }}</span></div>{% endfor %}
+</section>
+{% endif %}
+
+<script>
+const CSRF = (document.cookie.match(/csrftoken=([^;]+)/) || [])[1] || '';
+const COURSE = {{ course.id }}, DAYS = {{ days }};
+function showErr(t) { const e = document.getElementById('aiErr'); e.textContent = t; e.style.display = t ? 'block' : 'none'; }
+async function post(body) {
+  const r = await fetch('/ai-tahlil/ishga-tushirish/', {method:'POST', headers:{'Content-Type':'application/json','X-CSRFToken':CSRF}, body: JSON.stringify(body)});
+  return r.json();
+}
+async function poll(id, onDone) {
+  for (let i = 0; i < 90; i++) {
+    await new Promise(r => setTimeout(r, 3000));
+    const d = await (await fetch('/ai-tahlil/holat/' + id + '/')).json();
+    if (d.status === 'done') return onDone(d);
+    if (d.status === 'error') { showErr('Xato: ' + (d.error || '')); document.getElementById('aiSpin').style.display = 'none'; return; }
+  }
+  showErr('Javob kechikdi. Birozdan keyin sahifani yangilang.');
+}
+async function runAnalysis() {
+  showErr(''); const btn = document.getElementById('runBtn'); btn.disabled = true;
+  document.getElementById('aiSpin').style.display = 'block';
+  const d = await post({course: COURSE, days: DAYS});
+  if (!d.ok) { showErr(d.error); btn.disabled = false; document.getElementById('aiSpin').style.display = 'none'; return; }
+  poll(d.id, () => location.reload());
+}
+async function askQ(q) {
+  q = (q || '').trim(); if (!q) return; showErr('');
+  const box = document.getElementById('askAnswer'); box.style.display = 'block'; box.textContent = 'Gemini o‘ylayapti...';
+  const d = await post({course: COURSE, days: DAYS, question: q});
+  if (!d.ok) { box.style.display = 'none'; showErr(d.error); return; }
+  poll(d.id, r => { box.textContent = r.answer || '—'; });
+}
+</script>
+{% endif %}
+{% endblock %}

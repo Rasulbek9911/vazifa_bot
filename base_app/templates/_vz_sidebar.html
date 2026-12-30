@@ -1,0 +1,49 @@
+{% with p=request.path %}
+<aside class="vz-side">
+  <a class="vz-logo" href="{{ panel_home|default:'/dashboard/' }}"><i>V</i><span>Vazifa CRM</span></a>
+  {% if panel_role == 'teacher' %}
+  <div class="vz-grp">
+    <a class="vz-nv{% if '/vazifalar' in p %} on{% endif %}" href="/vazifalar/"><i class="bi bi-mortarboard"></i>Mening vazifalarim</a>
+  </div>
+  {% else %}
+  <div class="vz-grp"><div class="vz-gl">Asosiy</div>
+    <a class="vz-nv{% if '/dashboard' in p and '/dashboard/xabar' not in p and '/dashboard/hududlar' not in p %} on{% endif %}" href="/dashboard/"><i class="bi bi-grid"></i>Panel{% if unread %}<b>{{ unread }}</b>{% endif %}</a>
+    {% if panel_role == 'super' %}<a class="vz-nv{% if '/dashboard/hududlar' in p %} on{% endif %}" href="/dashboard/hududlar/"><i class="bi bi-geo-alt"></i>Hududlar reytingi</a>{% endif %}
+    {% if panel_role == 'super' %}<a class="vz-nv{% if '/ai-tahlil' in p %} on{% endif %}" href="/ai-tahlil/"><i class="bi bi-stars"></i>AI Tahlil</a>{% endif %}
+    <a class="vz-nv{% if '/talabalar' in p %} on{% endif %}" href="/talabalar/"><i class="bi bi-people"></i>Talabalar</a>
+    {% if panel_role == 'super' %}<a class="vz-nv{% if '/baza' in p %} on{% endif %}" href="/baza/"><i class="bi bi-database"></i>Talabalar bazasi</a>{% endif %}
+    <a class="vz-nv{% if '/followup' in p %} on{% endif %}" href="/followup/"><i class="bi bi-telephone"></i>Qo'ng'iroqlar</a>
+    {% if panel_role == 'super' %}<a class="vz-nv{% if '/calls' in p %} on{% endif %}" href="/calls/"><i class="bi bi-clock-history"></i>Call tarixi</a>{% endif %}
+    <a class="vz-nv{% if '/lidlar' in p %} on{% endif %}" href="/lidlar/"><i class="bi bi-bullseye"></i>Lidlar</a>
+  </div>
+  {% if panel_role == 'super' %}
+  <div class="vz-grp"><div class="vz-gl">Moliya</div>
+    <a class="vz-nv{% if '/payments' in p %} on{% endif %}" href="/payments/"><i class="bi bi-credit-card"></i>To'lovlar</a>
+    <a class="vz-nv{% if '/xarajatlar' in p %} on{% endif %}" href="/xarajatlar/"><i class="bi bi-receipt"></i>Xarajatlar</a>
+    <a class="vz-nv{% if '/statistika' in p %} on{% endif %}" href="/statistika/xodimlar/"><i class="bi bi-cash-coin"></i>Oylik</a>
+  </div>
+  {% endif %}
+  <div class="vz-grp"><div class="vz-gl">Aloqa</div>
+    {% if panel_role == 'super' %}<a class="vz-nv{% if '/dashboard/xabar' in p %} on{% endif %}" href="/dashboard/xabar/"><i class="bi bi-send"></i>Xabar yuborish</a>{% endif %}
+    <a class="vz-nv{% if '/guruhlar' in p %} on{% endif %}" href="/guruhlar/"><i class="bi bi-broadcast"></i>Guruhlar</a>
+    <a class="vz-nv{% if '/kitob' in p %} on{% endif %}" href="/kitoblar/"><i class="bi bi-book"></i>Kitoblar</a>
+  </div>
+  <div class="vz-grp"><div class="vz-gl">O'quv</div>
+    <a class="vz-nv{% if '/vazifalar' in p %} on{% endif %}" href="/vazifalar/"><i class="bi bi-check2-square"></i>Ustoz vazifalari</a>
+    {% if panel_role == 'super' %}
+    <a class="vz-nv{% if '/imtihon' in p %} on{% endif %}" href="/imtihon-tahlili/"><i class="bi bi-mortarboard"></i>Imtihon tahlili</a>
+    <a class="vz-nv{% if '/xodimlar' in p and '/statistika' not in p %} on{% endif %}" href="/xodimlar/"><i class="bi bi-person-badge"></i>Xodimlar</a>
+    {% endif %}
+  </div>
+  {% endif %}
+  <div class="vz-foot">
+    <span class="vz-av">{{ request.user.username|slice:":1"|upper }}</span>
+    <span class="vz-who"><b>{{ request.user.get_full_name|default:request.user.username }}</b>
+      <span>{% if panel_role == 'super' %}Superadmin{% elif panel_role == 'teacher' %}Ustoz{% else %}Operator{% endif %}</span>
+      <a class="tg-hide" href="/logout/"> · Chiqish</a></span>
+    <button type="button" class="vz-ib" data-vz-toggle aria-label="Yorug' / qorong'i mavzu">
+      <i class="bi bi-moon vz-ic-moon"></i><i class="bi bi-sun vz-ic-sun"></i></button>
+  </div>
+</aside>
+{% endwith %}
+<div class="vz-main">

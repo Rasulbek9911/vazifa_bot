@@ -22,8 +22,10 @@
   .note-text { font-size: .8rem; color: #666; font-style: italic; }
   .progress-thin { height: 6px; border-radius: 3px; }
 </style>
+{% include "_vz_head.html" %}
 </head>
-<body>
+<body class="vz">
+{% include "_vz_sidebar.html" %}
 
 <nav class="navbar navbar-dark px-3 py-2 mb-4">
   <span class="navbar-brand fw-bold">🎓 Imtihon tahlili</span>
@@ -172,5 +174,7 @@
   </div>
 
 </div>
+{% include "tg_panel/_webapp.html" %}
+{% include "_vz_end.html" %}
 </body>
 </html>

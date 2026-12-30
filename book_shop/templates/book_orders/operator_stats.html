@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Operator statistikasi</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.css" rel="stylesheet">
+<style>
+  body { background: #f4f6f9; font-family: 'Segoe UI', sans-serif; }
+  .navbar { background: #1a237e; }
+  .card { border: none; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.06); }
+  table thead th { background: #f8f9fa; font-weight: 600; font-size: .85rem; color: #555; }
+  .rate-badge { border-radius: 20px; padding: 3px 10px; font-size: .8rem; font-weight: 700; background: #e8f5e9; color: #2e7d32; }
+  .status-badge { border-radius: 20px; padding: 3px 10px; font-size: .78rem; font-weight: 600; }
+  .status-badge.st-paid { background: #e3f2fd; color: #1565c0; }
+  .status-badge.st-operator_verified { background: #e8f5e9; color: #2e7d32; }
+  .status-badge.st-delivered { background: #e0f7fa; color: #00695c; }
+  .status-badge.st-confirmed, .status-badge.st-payment_pending { background: #fff3e0; color: #e65100; }
+  .status-badge.st-cancelled, .status-badge.st-operator_failed { background: #ffebee; color: #c62828; }
+</style>
+{% include "_vz_head.html" %}
+</head>
+<body class="vz">
+{% include "_vz_sidebar.html" %}
+
+<nav class="navbar navbar-dark px-3 py-2 mb-4">
+  <span class="navbar-brand fw-bold">Operator statistikasi</span>
+  <div class="d-flex gap-2 align-items-center">
+    <a href="{% url 'book_orders:book-order-list' %}" class="btn btn-outline-light btn-sm"><i class="bi bi-arrow-left"></i> Buyurtmalarga qaytish</a>
+  </div>
+</nav>
+{% include "_hub_tabs.html" %}
+
+<div class="container-fluid px-4">
+  <div class="card mb-3">
+    <div class="card-body">
+      <p class="text-muted small mb-3">
+        "Qo'ng'iroq qilingan mijoz" — operator kamida bir marta qo'ng'iroq qilgan, to'lovni oxirigacha yakunlamagan mijoz.
+        "Ko'ndirilgan" — operator qo'ng'iroq qilgandan keyin to'lovni yakunlagan mijoz.
+      </p>
+
+      <form method="get" class="row g-2 align-items-end mb-3">
+        <div class="col-auto">
+          <label class="form-label small fw-semibold mb-1">Operator bo'yicha filter</label>
+          <select name="operator_id" class="form-select form-select-sm" onchange="this.form.submit()">
+            <option value="">— Barcha operatorlar —</option>
+            {% for op in operators %}
+              <option value="{{ op.id }}" {% if selected_operator_id == op.id|stringformat:"s" %}selected{% endif %}>
+                {{ op.get_full_name|default:op.username }} ({{ op.converted_count }} ta ko'ndirgan)
+              </option>
+            {% endfor %}
+          </select>
+        </div>
+        {% if selected_operator_id %}
+        <div class="col-auto">
+          <a href="{% url 'book_orders:book-order-operator-stats' %}" class="btn btn-outline-secondary btn-sm">Filterni tozalash</a>
+        </div>
+        {% endif %}
+      </form>
+
+      <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0">
+          <thead>
+            <tr>
+              <th>Operator</th>
+              <th>Jami qo'ng'iroqlar</th>
+              <th>Qo'ng'iroq qilingan mijozlar</th>
+              <th>"Ko'ndirildi" deb belgilangan</th>
+              <th>Haqiqatda ko'ndirilgan (to'lov qildi)</th>
+              <th>Konversiya foizi</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for op in operators %}
+            <tr {% if selected_operator_id == op.id|stringformat:"s" %}class="table-primary"{% endif %}>
+              <td class="fw-semibold"><a href="?operator_id={{ op.id }}" class="text-decoration-none">{{ op.get_full_name|default:op.username }}</a></td>
+              <td>{{ op.calls_count }}</td>
+              <td>{{ op.orders_called }}</td>
+              <td>{{ op.convinced_count }}</td>
+              <td>{{ op.converted_count }}</td>
+              <td><span class="rate-badge">{{ op.conversion_rate }}%</span></td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="6" class="text-center text-muted py-4">Hali qo'ng'iroq yozuvlari yo'q</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  {% if selected_operator %}
+  <div class="card">
+    <div class="card-body">
+      <ul class="nav nav-tabs mb-3">
+        <li class="nav-item">
+          <a class="nav-link {% if list_view == 'paid' %}active{% endif %}" href="?operator_id={{ selected_operator.id }}&list=paid">
+            💰 Haqiqatda to'lov qilganlar <span class="badge bg-secondary">{{ selected_operator.converted_count }}</span>
+          </a>
+        </li>
+        <li class="nav-item">
+          <a class="nav-link {% if list_view == 'convinced' %}active{% endif %}" href="?operator_id={{ selected_operator.id }}&list=convinced">
+            📞 "Ko'ndirildi" deb belgilaganlari <span class="badge bg-secondary">{{ selected_operator.convinced_count }}</span>
+          </a>
+        </li>
+      </ul>
+
+      {% if list_view == 'convinced' %}
+      <p class="text-muted small mb-3">
+        Bu ro'yxat operatorning o'zi qo'ng'iroqda "Ko'ndirildi" deb belgilagan mijozlar — <strong>to'lov qilgan-qilmaganidan qat'i nazar</strong>.
+        "Holat" ustunidan mijoz haqiqatda to'laganini tekshiring (faqat "To'langan"dan keyingi statuslar to'lov qilinganini bildiradi).
+      </p>
+      {% endif %}
+
+      <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0">
+          <thead>
+            <tr>
+              <th>F.I.Sh</th>
+              <th>Telefon</th>
+              <th>Viloyat / Tuman</th>
+              <th>Kitob</th>
+              {% if list_view == 'convinced' %}<th>Holat</th>{% endif %}
+              <th>{% if list_view == 'paid' %}Ko'ndirilgan vaqt{% else %}Yangilangan{% endif %}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for order in converted_orders %}
+            <tr onclick="window.location='/kitob-buyurtmalar/{{ order.id }}/'" style="cursor:pointer">
+              <td>{{ order.full_name|default:"—" }}</td>
+              <td>{{ order.phone|default:"—" }}</td>
+              <td>{{ order.region.name|default:"—" }}{% if order.district %} / {{ order.district.name }}{% endif %}</td>
+              <td>{{ order.book.title|default:"—" }}</td>
+              {% if list_view == 'convinced' %}
+              <td><span class="status-badge st-{{ order.status }}">{{ order.get_status_display }}</span></td>
+              {% endif %}
+              <td>{% if list_view == 'paid' %}{{ order.converted_at|date:"d.m.Y H:i" }}{% else %}{{ order.updated_at|date:"d.m.Y H:i" }}{% endif %}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="6" class="text-center text-muted py-4">Ro'yxat bo'sh</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+</div>
+
+{% include "tg_panel/_webapp.html" %}
+{% include "_vz_end.html" %}
+</body>
+</html>

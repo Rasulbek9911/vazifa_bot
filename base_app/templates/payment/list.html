@@ -31,8 +31,10 @@
   .btn-tg { background: #229ED9; color: #fff; border-radius: 8px; font-size: .82rem; border: none; padding: 4px 8px; }
   .btn-tg:hover { background: #1a8bbf; color: #fff; }
 </style>
+{% include "_vz_head.html" %}
 </head>
-<body>
+<body class="vz">
+{% include "_vz_sidebar.html" %}
 
 <nav class="navbar navbar-dark px-3 py-2 mb-4">
   <span class="navbar-brand fw-bold">💳 To'lovlar boshqaruvi</span>
@@ -40,66 +42,107 @@
     <a href="/dashboard/" class="btn btn-outline-light btn-sm"><i class="bi bi-grid"></i> Bosh sahifa</a>
     <a href="/followup/" class="btn btn-outline-light btn-sm">📋 Followup</a>
     <a href="/calls/" class="btn btn-outline-light btn-sm"><i class="bi bi-clock-history"></i> Tarix</a>
+    <a href="/kitob-buyurtmalar/" class="btn btn-outline-light btn-sm"><i class="bi bi-book"></i> Kitoblar</a>
   </div>
 </nav>
+{% include "_hub_tabs.html" %}
 
 <div class="container-fluid px-4">
 
   <!-- Statistika -->
-  <div class="row g-3 mb-4">
-    <div class="col-6 col-md-2">
-      <a href="?{{ stat_links.all }}" class="stat-link {% if not status_filter %}active{% endif %}">
-        <div class="stat-card" style="background: linear-gradient(135deg,#1a237e,#283593)">
-          <div class="num">{{ total_all_students }}</div>
-          <div class="lbl">Jami studentlar</div>
-        </div>
-      </a>
-    </div>
-    <div class="col-6 col-md-2">
-      <a href="?{{ stat_links.complete }}" class="stat-link {% if status_filter == 'complete' %}active{% endif %}">
+  {% if selected_course_id %}
+  <div class="row g-3 mb-2">
+    <div class="col-6 col-md-3">
+      <a href="?{{ stat_links.active }}" class="stat-link {% if status_filter == 'active' %}active{% endif %}">
         <div class="stat-card" style="background: linear-gradient(135deg,#2e7d32,#43a047)">
-          <div class="num">{{ complete_count }}</div>
-          <div class="lbl">To'liq to'lagan</div>
+          <div class="num">{{ stats.active }}</div>
+          <div class="lbl">✅ Aktiv talabalar (umumiy statistikada)</div>
         </div>
       </a>
+      {% if stats.free %}<a href="?{{ stat_links.free }}" class="small text-success d-block mt-1">shundan {{ stats.free }} ta tekin →</a>{% endif %}
     </div>
-    <div class="col-6 col-md-2">
-      <a href="?{{ stat_links.partial }}" class="stat-link {% if status_filter == 'partial' %}active{% endif %}">
-        <div class="stat-card" style="background: linear-gradient(135deg,#e65100,#fb8c00)">
-          <div class="num">{{ partial_count }}</div>
-          <div class="lbl">Qisman to'lagan</div>
-        </div>
-      </a>
-    </div>
-    <div class="col-6 col-md-2">
-      <a href="?{{ stat_links.unpaid }}" class="stat-link {% if status_filter == 'unpaid' %}active{% endif %}">
+    <div class="col-6 col-md-3">
+      <a href="?{{ stat_links.removed }}" class="stat-link {% if status_filter == 'removed' %}active{% endif %}">
         <div class="stat-card" style="background: linear-gradient(135deg,#c62828,#e53935)">
-          <div class="num">{{ unpaid_count }}</div>
-          <div class="lbl">To'lamagan</div>
+          <div class="num">{{ stats.removed }}</div>
+          <div class="lbl">🚪 Chiqarilgan (muddati tugagan) — alohida</div>
         </div>
       </a>
     </div>
-    <div class="col-6 col-md-2">
-      <a href="?{{ stat_links.no_plan }}" class="stat-link {% if status_filter == 'no_plan' %}active{% endif %}">
-        <div class="stat-card" style="background: linear-gradient(135deg,#00695c,#00897b)">
-          <div class="num">{{ no_plan_count }}</div>
-          <div class="lbl">To'lov qo'shilmagan</div>
+    <div class="col-6 col-md-3">
+      <a href="?{{ stat_links.registered }}" class="stat-link {% if status_filter == 'registered' %}active{% endif %}">
+        <div class="stat-card" style="background: linear-gradient(135deg,#546e7a,#78909c)">
+          <div class="num">{{ stats.registered }}</div>
+          <div class="lbl">📝 Ro'yxatdan o'tgan, to'lamagan</div>
         </div>
       </a>
-    </div>
-    <div class="col-6 col-md-2">
-      <div class="stat-card" style="background: linear-gradient(135deg,#6a1b9a,#8e24aa)">
-        <div class="num">{{ total_paid|floatformat:0 }}</div>
-        <div class="lbl">Kelib tushgan (so'm)</div>
+      <div class="small mt-1">
+        <a href="?{{ stat_links.reg_in }}" class="d-block text-danger fw-semibold">🟠 guruhda turibdi: {{ stats.reg_in }}</a>
+        <a href="?{{ stat_links.reg_left }}" class="d-block text-muted">↩ guruhdan chiqib ketgan: {{ stats.reg_left }}</a>
+        <a href="?{{ stat_links.reg_never }}" class="d-block text-muted">⚪ guruhga kirmagan: {{ stats.reg_never }}</a>
+        <a href="?{{ stat_links.grace }}" class="d-block text-primary">⏳ imtiyozli muddatda: {{ stats.grace }}</a>
       </div>
     </div>
-    <div class="col-6 col-md-2">
-      <div class="stat-card" style="background: linear-gradient(135deg,#4527a0,#5e35b1)">
-        <div class="num">{{ total_remaining|floatformat:0 }}</div>
-        <div class="lbl">Qolgan (so'm)</div>
+    <div class="col-6 col-md-3">
+      <a href="?{{ stat_links.unclear }}" class="stat-link {% if status_filter == 'unclear' %}active{% endif %}">
+        <div class="stat-card" style="background: linear-gradient(135deg,#e65100,#fb8c00)">
+          <div class="num">{{ stats.unclear }}</div>
+          <div class="lbl">❓ Noaniq — qo'lda tekshirish kerak{% if stats.unclear_paid %} · {{ stats.unclear_paid|floatformat:"0g" }} so'm hisobga KIRMAGAN{% endif %}</div>
+        </div>
+      </a>
+    </div>
+  </div>
+  <div class="row g-3 mb-4">
+    <div class="col-6 col-md-3"><div class="stat-card" style="background: linear-gradient(135deg,#1a237e,#283593)">
+      <div class="num">{{ stats.total }}</div><div class="lbl">Kursdagi jami (= yuqoridagi 4 tasi yig'indisi)</div></div></div>
+    <div class="col-6 col-md-3"><div class="stat-card" style="background: linear-gradient(135deg,#6a1b9a,#8e24aa)">
+      <div class="num">{{ stats.received|floatformat:"0g" }}</div><div class="lbl">Kelib tushgan (so'm){% if stats.received_removed %} · shundan chiqarilganlardan {{ stats.received_removed|floatformat:"0g" }}{% endif %}</div></div></div>
+    <div class="col-6 col-md-3"><div class="stat-card" style="background: linear-gradient(135deg,#00695c,#00897b)">
+      <div class="num">{{ stats.expected|floatformat:"0g" }}</div><div class="lbl">Aktivlardan jami tushishi kerak (so'm)</div></div></div>
+    <div class="col-6 col-md-3"><div class="stat-card" style="background: linear-gradient(135deg,#4527a0,#5e35b1)">
+      <div class="num">{{ stats.remaining|floatformat:"0g" }}</div><div class="lbl">Aktivlardan hali kelishi kerak (so'm)</div></div></div>
+  </div>
+  {% else %}
+  <!-- Kurs tanlanmagan — har bir kurs uchun alohida statistika (aralashib ketmasligi uchun) -->
+  <div class="card mb-4">
+    <div class="card-body p-0">
+      <div class="table-responsive">
+        <table class="table mb-0 align-middle">
+          <thead>
+            <tr>
+              <th class="ps-3">Kurs</th>
+              <th>Studentlar</th>
+              <th>Aktivlardan jami kerak</th>
+              <th>To'langan</th>
+              <th>Aktivlardan qolgan</th>
+              <th>✅ Aktiv</th>
+              <th>🚪 Chiqarilgan</th>
+              <th>📝 To'lamagan</th>
+              <th class="pe-3">❓ Noaniq</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for s in course_stats %}
+            <tr onclick="window.location='?course_id={{ s.course.id }}'" style="cursor:pointer">
+              <td class="ps-3 fw-semibold">{{ s.course.name }}</td>
+              <td>{{ s.total }}</td>
+              <td class="money">{{ s.expected|floatformat:"0g" }}</td>
+              <td class="money text-success">{{ s.received|floatformat:"0g" }}</td>
+              <td class="money text-danger">{{ s.remaining|floatformat:"0g" }}</td>
+              <td>{{ s.active }}{% if s.free %} <span class="small text-muted">({{ s.free }} tekin)</span>{% endif %}</td>
+              <td>{{ s.removed }}</td>
+              <td>{{ s.registered }}</td>
+              <td class="pe-3">{{ s.unclear }}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="9" class="text-center text-muted py-4">Faol kurslar yo'q</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
       </div>
     </div>
   </div>
+  {% endif %}
 
   <!-- Filter -->
   <div class="card mb-0" style="border-radius: 12px 12px 0 0;">
@@ -127,11 +170,22 @@
           <label class="form-label small fw-semibold mb-1">Holat</label>
           <select name="status" class="form-select form-select-sm" onchange="this.form.submit()">
             <option value="">— Barchasi —</option>
-            <option value="complete" {% if status_filter == 'complete' %}selected{% endif %}>✅ To'liq</option>
-            <option value="partial"  {% if status_filter == 'partial'  %}selected{% endif %}>🟡 Qisman</option>
-            <option value="unpaid"   {% if status_filter == 'unpaid'   %}selected{% endif %}>🔴 To'lanmagan</option>
-            <option value="no_plan"  {% if status_filter == 'no_plan'  %}selected{% endif %}>⚫ To'lov qo'shilmagan</option>
+            <option value="active" {% if status_filter == 'active' %}selected{% endif %}>✅ Aktiv</option>
+            <option value="free" {% if status_filter == 'free' %}selected{% endif %}>🎁 Aktiv — tekin</option>
+            <option value="removed" {% if status_filter == 'removed' %}selected{% endif %}>🚪 Chiqarilgan</option>
+            <option value="registered" {% if status_filter == 'registered' %}selected{% endif %}>📝 Ro'yxatdan o'tgan, to'lamagan</option>
+            <option value="reg_in" {% if status_filter == 'reg_in' %}selected{% endif %}>&nbsp;&nbsp;↳ to'lamagan, guruhda turibdi</option>
+            <option value="reg_left" {% if status_filter == 'reg_left' %}selected{% endif %}>&nbsp;&nbsp;↳ to'lamagan, guruhdan chiqib ketgan</option>
+            <option value="reg_never" {% if status_filter == 'reg_never' %}selected{% endif %}>&nbsp;&nbsp;↳ to'lamagan, guruhga kirmagan</option>
+            <option value="grace" {% if status_filter == 'grace' %}selected{% endif %}>&nbsp;&nbsp;↳ to'lamagan, imtiyozli muddatda</option>
+            <option value="unclear" {% if status_filter == 'unclear' %}selected{% endif %}>❓ Noaniq</option>
           </select>
+        </div>
+        <div class="col-auto">
+          <div class="form-check mb-1">
+            <input class="form-check-input" type="checkbox" name="arxiv" value="1" id="arxivChk" {% if show_archive %}checked{% endif %} onchange="this.form.submit()">
+            <label class="form-check-label small" for="arxivChk">📦 Arxiv kurslar</label>
+          </div>
         </div>
         {% if selected_course_id or selected_group_id or status_filter %}
         <div class="col-auto">
@@ -141,12 +195,33 @@
         <div class="col-auto ms-auto d-flex gap-2">
           <input type="text" name="q" value="{{ request.GET.q }}"
                  class="search-input form-control form-control-sm"
-                 placeholder="🔍 Ism qidirish..." style="width:200px">
+                 placeholder="🔍 Ism yoki Telegram ID..." style="width:200px">
           <button type="submit" class="btn btn-primary btn-sm">Qidir</button>
         </div>
       </form>
     </div>
   </div>
+
+  {% if selected_course_id and status_filter == 'reg_in' or selected_course_id and status_filter == 'reg_left' or selected_course_id and status_filter == 'reg_never' %}
+  {% if total_students %}
+  <div class="alert alert-primary py-2 d-flex flex-wrap gap-2 align-items-center">
+    <span>⏳ Shu ro'yxatdagi <b>{{ total_students }}</b> ta to'lamagan talabaga imtiyozli muddat berish (tugagach bot avtomatik chiqaradi):</span>
+    <form method="post" action="/payments/bulk-grace/" class="d-flex gap-2 align-items-center"
+          onsubmit="return confirm('Ro\'yxatdagi barcha talabaga imtiyozli muddat beriladi va ularga xabar yuboriladi. Muddat tugagach to\'lamaganlar guruhdan chiqariladi. Davom etasizmi?')">
+      {% csrf_token %}
+      <input type="hidden" name="course_id" value="{{ selected_course_id }}">
+      <input type="hidden" name="group_id" value="{{ selected_group_id }}">
+      <input type="hidden" name="status" value="{{ status_filter }}">
+      <input type="hidden" name="q" value="{{ request.GET.q }}">
+      <select name="days" class="form-select form-select-sm w-auto">
+        <option value="1">1 kun</option><option value="3" selected>3 kun</option><option value="7">7 kun</option><option value="14">14 kun</option><option value="30">30 kun</option>
+      </select>
+      <button class="btn btn-sm btn-primary">Berish</button>
+    </form>
+  </div>
+  {% endif %}
+  {% endif %}
+  {% for m in messages %}<div class="alert alert-{% if m.tags == 'error' %}danger{% else %}success{% endif %} py-2">{{ m }}</div>{% endfor %}
 
   <!-- Jadval -->
   <div class="card" style="border-radius: 0 0 12px 12px;">
@@ -163,12 +238,14 @@
               <th>To'langan</th>
               <th>Qolgan</th>
               <th>Holat</th>
+              <th>Usul</th>
+              <th>Muddat</th>
               <th class="pe-3">Amal</th>
             </tr>
           </thead>
           <tbody>
             {% for row in rows %}
-            <tr onclick="window.location='/payments/{{ row.student.id }}/?course_id={{ row.course.id }}'" style="cursor:pointer">
+            <tr onclick="window.location='{{ row.url }}'" style="cursor:pointer">
               <td class="ps-3 text-muted small align-middle">
                 {% with offset=page.start_index|add:forloop.counter0 %}{{ offset }}{% endwith %}
               </td>
@@ -192,24 +269,34 @@
                 {% if row.plan %}{{ row.summary.remaining|floatformat:0 }}{% else %}<span class="text-muted">—</span>{% endif %}
               </td>
               <td class="align-middle">
-                {% if row.summary.status == 'complete' %}
-                  <span class="badge-complete">✅ To'liq</span>
-                {% elif row.summary.status == 'partial' %}
-                  <span class="badge-partial">🟡 Qisman</span>
-                  {% if row.plan %}
-                  <div class="progress progress-thin mt-1" style="width:80px">
-                    <div class="progress-bar bg-warning" style="width:{% widthratio row.summary.paid row.plan.total_amount 100 %}%"></div>
-                  </div>
-                  {% endif %}
-                {% elif row.summary.status == 'unpaid' %}
-                  <span class="badge-unpaid">🔴 To'lanmagan</span>
+                {% if row.bucket == 'active' %}
+                  <span class="badge-complete">✅ Aktiv</span>{% if row.free %} <span class="badge-noplan">🎁 tekin</span>{% endif %}
+                {% elif row.bucket == 'removed' %}
+                  <span class="badge-unpaid">🚪 Chiqarilgan</span>
+                  {% if row.removed_at %}<div class="small text-muted">{{ row.removed_at|date:"d.m.Y" }}</div>{% endif %}
+                {% elif row.bucket == 'registered' %}
+                  <span class="badge-noplan">📝 To'lamagan</span>
+                  {% if row.grace %}<div class="small text-primary fw-semibold">⏳ imtiyoz: {{ row.grace|date:"d.m.Y" }} gacha</div>{% endif %}
+                  {% if row.sub == 'reg_in' %}<div class="small text-danger fw-semibold">🟠 guruhda turibdi</div>{% elif row.sub == 'reg_left' %}<div class="small text-muted">↩ guruhdan chiqib ketgan</div>{% else %}<div class="small text-muted">⚪ guruhga kirmagan</div>{% endif %}
                 {% else %}
-                  <span class="badge-noplan">⚫ To'lov qo'shilmagan</span>
+                  <span class="badge-partial">❓ Noaniq</span>
                 {% endif %}
+                {% if row.reason and row.bucket != 'active' %}<div class="small text-muted">{{ row.reason }}</div>{% endif %}
+              </td>
+              <td class="align-middle small">
+                {% if row.plan.payments.first %}
+                  {% if row.plan.payments.first.method == 'manual' %}🏦{% else %}💳{% endif %}
+                  {{ row.plan.payments.first.get_method_display }}
+                {% else %}<span class="text-muted">—</span>{% endif %}
+              </td>
+              <td class="align-middle small">
+                {% if row.plan.effective_deadline %}
+                  {{ row.plan.effective_deadline|date:"d.m.Y" }}
+                {% else %}<span class="text-muted">—</span>{% endif %}
               </td>
               <td class="pe-3 align-middle" onclick="event.stopPropagation()">
                 <div class="d-flex gap-1">
-                  <a href="/payments/{{ row.student.id }}/?course_id={{ row.course.id }}" class="btn btn-sm btn-outline-primary">
+                  <a href="{{ row.url }}" class="btn btn-sm btn-outline-primary">
                     <i class="bi bi-pencil"></i>
                   </a>
                   <button class="btn-tg btn btn-sm" onclick="openTg({{ row.student.id }})" title="Telegramda yozish">
@@ -267,5 +354,7 @@ async function openTg(studentId) {
   } catch(e) {}
 }
 </script>
+{% include "tg_panel/_webapp.html" %}
+{% include "_vz_end.html" %}
 </body>
 </html>

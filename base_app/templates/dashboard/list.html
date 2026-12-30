@@ -1,0 +1,56 @@
+{% extends "dashboard/_base.html" %}
+{% block title %}{{ label }}{% endblock %}
+{% block content %}
+  <div class="head">
+    <div><a class="muted" href="/dashboard/?course={{ course.id }}">← Panel</a>
+      <h2>{{ label }} <span class="badge">{{ page.paginator.count }}</span></h2></div>
+    {% if is_super %}<div style="display:flex;gap:8px;flex-wrap:wrap"><a class="btn" href="/dashboard/hududlar/?course={{ course.id }}">🗺 Hududlar reytingi</a>
+      <a class="btn" href="?{{ qs }}&export=1">CSV yuklab olish</a></div>{% endif %}
+  </div>
+  <form method="get" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+    <input type="hidden" name="f" value="{{ key }}"><input type="hidden" name="course" value="{{ course.id }}">
+    {% if key == 'missing' or key == 'done' %}<select name="topic" onchange="this.form.submit()">
+      {% for t in topics %}<option value="{{ t.id }}" {% if t.id == topic.id %}selected{% endif %}>{{ t.title }}</option>{% endfor %}</select>{% endif %}
+    {% if key != 'not_returned' and key != 'nogroup' %}<select name="group" onchange="this.form.submit()">
+      <option value="">Barcha guruhlar</option>
+      {% for g in groups %}<option value="{{ g.id }}" {% if group_id == g.id|stringformat:"s" %}selected{% endif %}>{{ g.name }}</option>{% endfor %}</select>{% endif %}
+    <input name="q" value="{{ q }}" placeholder="Ism yoki telefon">
+    <button class="btn">Qidirish</button>
+  </form>
+
+  {% if is_super and page.paginator.count %}
+  <details class="card" id="send" style="margin-bottom:12px">
+    <summary style="cursor:pointer;font-weight:700">✉️ Shu ro'yxatdagi hammaga xabar yuborish ({{ page.paginator.count }})</summary>
+    <form method="post" action="/dashboard/yuborish/" style="margin-top:10px"
+          onsubmit="return confirm('{{ page.paginator.count }} kishiga xabar yuborilsinmi?')">
+      {% csrf_token %}<input type="hidden" name="qs" value="{{ qs }}">
+      <textarea name="text" rows="4" maxlength="4000" required style="width:100%">{{ default_text }}</textarea>
+      <div class="muted" style="margin:6px 0 10px">Xabar Telegram bot orqali boradi (telefon SMS emas). Botni bloklaganlarga yuborilmaydi.</div>
+      <button class="btn pink">Yuborish</button>
+    </form>
+  </details>
+  <script>if (location.hash === '#send') document.getElementById('send').open = true;</script>
+  {% endif %}
+
+  <div class="card">
+    {% for s in page %}
+      {# Operator tizimidan tashqaridagi (eski) talabaning profili yo'q #}
+      <{% if key == 'not_returned' %}div{% else %}a href="/talabalar/{{ s.id }}/"{% endif %} class="row">
+        <div><b>{{ s.full_name }}</b>{% if s.bot_blocked_at %} <span class="muted">🚫 botni bloklagan</span>{% endif %}
+          <div class="muted">{{ s.phone|default:"telefon yo'q" }}{% if s.phone2 %} / {{ s.phone2 }}{% endif %}{% for g in s.groups.all %} · {{ g.name }}{% endfor %}</div></div>
+        <div style="text-align:right;white-space:nowrap">
+          {% if s.has_plan %}<b>{{ s.paid_total|floatformat:"0g" }}</b><div class="muted">/ {{ s.plan_total|floatformat:"0g" }}</div>
+          {% elif key != 'not_returned' %}<span class="muted">narx belgilanmagan</span>{% endif %}
+        </div>
+      </{% if key == 'not_returned' %}div{% else %}a{% endif %}>
+    {% empty %}<div class="muted">Hech kim yo'q.</div>{% endfor %}
+  </div>
+
+  {% if page.has_other_pages %}
+  <div style="display:flex;justify-content:center;gap:12px;align-items:center;margin-top:12px">
+    {% if page.has_previous %}<a class="btn" href="?{{ qs }}&page={{ page.previous_page_number }}">‹</a>{% endif %}
+    <span class="muted">{{ page.number }} / {{ page.paginator.num_pages }}</span>
+    {% if page.has_next %}<a class="btn" href="?{{ qs }}&page={{ page.next_page_number }}">›</a>{% endif %}
+  </div>
+  {% endif %}
+{% endblock %}

@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Xodimlar</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.css" rel="stylesheet">
+<style>
+  body { background: #f0f2f5; font-family: 'Segoe UI', sans-serif; }
+  .navbar { background: #1a237e; }
+  .staff-row { background: #fff; border-radius: 12px; padding: 14px 16px; margin-bottom: 10px;
+               box-shadow: 0 1px 4px rgba(0,0,0,.06); }
+  .staff-name { font-weight: 600; }
+  .staff-meta { font-size: .8rem; color: #888; }
+</style>
+{% include "_vz_head.html" %}
+</head>
+<body class="vz">
+{% include "_vz_sidebar.html" %}
+
+<nav class="navbar navbar-dark px-3 py-2 mb-4">
+  <a href="/dashboard/" class="navbar-brand fw-bold text-decoration-none"><i class="bi bi-arrow-left me-2"></i>Xodimlar</a>
+  <div class="d-flex gap-2 align-items-center">
+    <span class="badge bg-warning text-dark">Superadmin</span>
+    <a href="/logout/" class="btn btn-outline-light btn-sm tg-hide">Chiqish</a>
+  </div>
+</nav>
+{% include "_hub_tabs.html" %}
+
+<div class="container" style="max-width:860px">
+
+  {% for m in messages %}
+  <div class="alert alert-{% if m.tags == 'error' %}danger{% else %}{{ m.tags }}{% endif %} py-2">{{ m }}</div>
+  {% endfor %}
+
+  <div class="alert alert-light border small">
+    <i class="bi bi-info-circle me-1"></i>
+    Xodimning Telegram ID'sini bog'lang — vazifa botda unga <b>📊 Panel</b> tugmasi chiqadi va
+    u login/parolsiz, webdagi ruxsatlari bilan panelga kiradi.
+    ID'ni bilmasa, xodim Panel tugmasini bosganda yoki @userinfobot orqali ko'rishi mumkin.
+  </div>
+
+  <form method="post" action="/xodimlar/qoshish/" class="staff-row d-flex flex-wrap gap-2 align-items-end">
+    {% csrf_token %}
+    <div class="fw-semibold w-100"><i class="bi bi-person-plus"></i> Yangi xodim qo'shish</div>
+    <select name="role" class="form-select form-select-sm" style="width:130px">
+      <option value="operator">Operator</option><option value="teacher">Ustoz</option><option value="admin">Admin</option>
+    </select>
+    <input name="full_name" class="form-control form-control-sm" style="width:200px" placeholder="Ism Familiya" required>
+    <input name="telegram_id" class="form-control form-control-sm" style="width:160px" inputmode="numeric" pattern="[0-9]+" placeholder="Telegram ID" required>
+    <input name="fixed_salary" class="form-control form-control-sm" style="width:170px" inputmode="numeric" placeholder="Oylik (so'm, aniq bo'lsa)">
+    <button class="btn btn-sm btn-success">Qo'shish</button>
+  </form>
+
+  {% for row in rows %}
+  {% with u=row.user link=row.link salary=row.salary %}
+  <div class="staff-row">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <div>
+        <div class="staff-name">
+          {% if u.first_name %}{{ u.first_name }} {{ u.last_name }}{% else %}{{ u.username }}{% endif %}
+          {% if u.is_superuser %}
+            <span class="badge bg-warning text-dark ms-1">Superadmin</span>
+          {% elif u.teacher_profile %}
+            <span class="badge bg-info text-dark ms-1">Ustoz</span>
+          {% else %}
+            <span class="badge bg-secondary ms-1">Operator</span>
+          {% endif %}
+        </div>
+        <div class="staff-meta">
+          @{{ u.username }}
+          {% if link %}
+            · TG: <b>{{ link.telegram_id }}</b>
+            {% if link.menu_button_set %}
+              · <span class="text-success"><i class="bi bi-check-circle-fill"></i> tugma o'rnatilgan</span>
+            {% else %}
+              · <span class="text-warning"><i class="bi bi-hourglass-split"></i> /start kutilmoqda</span>
+            {% endif %}
+            {% if link.last_login_at %}· oxirgi kirish: {{ link.last_login_at|date:"d.m.Y H:i" }}{% endif %}
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="d-flex flex-wrap gap-2 align-items-center">
+        <form method="post" action="/xodimlar/{{ u.id }}/link/" class="d-flex gap-1">
+          {% csrf_token %}
+          <input name="first_name" class="form-control form-control-sm" style="width:110px"
+                 placeholder="Ism" value="{{ u.first_name }}" required>
+          <input name="last_name" class="form-control form-control-sm" style="width:110px"
+                 placeholder="Familiya" value="{{ u.last_name }}">
+          <input name="telegram_id" class="form-control form-control-sm" style="width:150px"
+                 inputmode="numeric" pattern="[0-9]+" placeholder="Telegram ID"
+                 value="{% if link %}{{ link.telegram_id }}{% endif %}">
+          <input name="fixed_salary" class="form-control form-control-sm" style="width:130px" inputmode="numeric"
+                 placeholder="Oylik" title="Belgilangan oylik (so'm), bo'sh/0 — yo'q" value="{% if salary and salary.fixed_monthly %}{{ salary.fixed_monthly }}{% endif %}">
+          <button class="btn btn-sm btn-primary">Saqlash</button>
+        </form>
+        {% if not u.is_superuser %}
+        <form method="post" action="/xodimlar/{{ u.id }}/ochirish/" onsubmit="return confirm('{{ u.username }} o\'chirilsinmi? Ish tarixi saqlanadi.')">
+          {% csrf_token %}<button class="btn btn-sm btn-outline-danger" title="Xodimni o'chirish"><i class="bi bi-trash"></i></button>
+        </form>
+        {% endif %}
+        {% if link %}
+          {% if not link.menu_button_set %}
+          <form method="post" action="/xodimlar/{{ u.id }}/retry/">
+            {% csrf_token %}
+            <button class="btn btn-sm btn-outline-secondary" title="Tugmani qayta o'rnatish"><i class="bi bi-arrow-repeat"></i></button>
+          </form>
+          {% endif %}
+          <form method="post" action="/xodimlar/{{ u.id }}/unlink/"
+                onsubmit="return confirm('{{ u.username }} bog\'lanishini o\'chirasizmi?')">
+            {% csrf_token %}
+            <button class="btn btn-sm btn-outline-danger" title="Bog'lanishni o'chirish"><i class="bi bi-x-lg"></i></button>
+          </form>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+  {% endwith %}
+  {% empty %}
+  <div class="text-muted text-center py-4">Xodimlar topilmadi</div>
+  {% endfor %}
+
+</div>
+{% include "tg_panel/_webapp.html" %}
+{% include "_vz_end.html" %}
+</body>
+</html>

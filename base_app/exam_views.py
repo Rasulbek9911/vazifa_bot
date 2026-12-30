@@ -2,6 +2,7 @@ import json
 
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
+from django.db.models import Count
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, render, redirect
 from django.utils import timezone
@@ -38,6 +39,8 @@ def exam_check_tab_context(request, user, is_super, operator_groups):
     if group_id:
         students_qs = students_qs.filter(groups__id=group_id)
     elif not is_super and operator_groups:
+        # operator_groups (followup_views.py) allaqachon hech qaysi operatorga
+        # bog'lanmagan guruhlarni ham o'z ichiga oladi.
         students_qs = students_qs.filter(groups__id__in=[g.id for g in operator_groups])
     if course_id:
         students_qs = students_qs.filter(groups__course_id=course_id)
@@ -152,22 +155,39 @@ def exam_analysis(request):
     checks_qs = ExamCheck.objects.select_related('student', 'course', 'asked_by')
     if course_id:
         checks_qs = checks_qs.filter(course_id=course_id)
+    checks = list(checks_qs)
+
+    course_ids = {ec.course_id for ec in checks}
+    student_ids = {ec.student_id for ec in checks}
+
+    total_topics_by_course = {
+        row['course_id']: row['c']
+        for row in Topic.objects.filter(is_active=True, course_id__in=course_ids)
+        .values('course_id').annotate(c=Count('id'))
+    }
+
+    submitted_by_student_course = {}
+    submitted_rows = (
+        Task.objects.filter(
+            student_id__in=student_ids,
+            topic__is_active=True,
+            topic__course_id__in=course_ids,
+        )
+        .values('student_id', 'topic__course_id', 'topic_id').distinct()
+    )
+    for row in submitted_rows:
+        key = (row['student_id'], row['topic__course_id'])
+        submitted_by_student_course.setdefault(key, set()).add(row['topic_id'])
 
     rows = []
-    for ec in checks_qs:
-        course = ec.course
-        active_topic_ids = list(
-            Topic.objects.filter(is_active=True, course=course).values_list('id', flat=True)
-        )
-        submitted_count = Task.objects.filter(
-            student=ec.student, topic_id__in=active_topic_ids
-        ).values('topic_id').distinct().count()
-        total_topics = len(active_topic_ids)
+    for ec in checks:
+        total_topics = total_topics_by_course.get(ec.course_id, 0)
+        submitted_count = len(submitted_by_student_course.get((ec.student_id, ec.course_id), ()))
 
         rows.append({
             'exam_check': ec,
             'student': ec.student,
-            'course': course,
+            'course': ec.course,
             'submitted_count': submitted_count,
             'total_topics': total_topics,
             'submit_pct': round(submitted_count / total_topics * 100) if total_topics else None,

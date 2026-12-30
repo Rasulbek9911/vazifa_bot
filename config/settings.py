@@ -52,6 +52,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "rest_framework",
     "base_app",
+    "book_shop",
 ]
 
 MIDDLEWARE = [
@@ -61,6 +62,7 @@ MIDDLEWARE = [
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
+    "base_app.middleware.TelegramFrameMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 
@@ -74,6 +76,8 @@ TEMPLATES = [
         "OPTIONS": {
             "context_processors": [
                 "django.template.context_processors.request",
+                "base_app.context_processors.support_nav",
+                "base_app.context_processors.hub_tabs",
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
             ],
@@ -150,6 +154,44 @@ USE_TZ = True
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
+MEDIA_URL = "media/"
+MEDIA_ROOT = BASE_DIR / "media"
+
+# Payme Merchant API (kitob-bot uchun) — https://developer.help.paycom.uz/
+PAYME_MERCHANT_ID = env.str("PAYME_MERCHANT_ID", default="")
+PAYME_TEST = env.bool("PAYME_TEST", default=True)
+# Test va prod uchun alohida kalitlar (PAYME_TEST bo'yicha tanlanadi).
+# PAYME_TEST_KEY/PAYME_PROD_KEY berilmagan bo'lsa, eski PAYME_KEY'ga qaytadi (orqaga moslik uchun).
+_PAYME_LEGACY_KEY = env.str("PAYME_KEY", default="")
+PAYME_TEST_KEY = env.str("PAYME_TEST_KEY", default="")
+PAYME_PROD_KEY = env.str("PAYME_PROD_KEY", default="")
+PAYME_KEY = (PAYME_TEST_KEY or _PAYME_LEGACY_KEY) if PAYME_TEST else (PAYME_PROD_KEY or _PAYME_LEGACY_KEY)
+BOOK_BOT_TOKEN = env.str("BOOK_BOT_TOKEN", default="")
+
+# AI matematika yordamchi (Mini App)
+GEMINI_API_KEY = env.str("GEMINI_API_KEY", default="")
+AI_MODEL = env.str("AI_MODEL", default="gemini-3.1-pro-preview")
+AI_CLASSIFIER_MODEL = env.str("AI_CLASSIFIER_MODEL", default="gemini-3.5-flash-lite")
+AI_MONTHLY_BUDGET_USD = env.float("AI_MONTHLY_BUDGET_USD", default=5)  # oylik qattiq limit (taxminiy)
+AI_PRICE_IN_PER_M = env.float("AI_PRICE_IN_PER_M", default=2.0)    # $ / 1M kirish tokeni
+AI_PRICE_OUT_PER_M = env.float("AI_PRICE_OUT_PER_M", default=12.0)  # $ / 1M chiqish tokeni
+AI_ADMIN_ONLY = env.bool("AI_ADMIN_ONLY", default=True)  # True: faqat ADMINS ishlata oladi
+AI_DAILY_LIMIT = env.int("AI_DAILY_LIMIT", default=5)
+
+# Click Merchant API (kitob-bot uchun) — https://docs.click.uz/
+CLICK_SERVICE_ID = env.str("CLICK_SERVICE_ID", default="")
+CLICK_MERCHANT_ID = env.str("CLICK_MERCHANT_ID", default="")
+CLICK_MERCHANT_USER_ID = env.str("CLICK_MERCHANT_USER_ID", default="")
+CLICK_SECRET_KEY = env.str("CLICK_SECRET_KEY", default="")
+
+# TOIFATEST loyihasi — Click kabinetida bitta Merchant URL ostida MERCHANT_ID/SECRET_KEY
+# bilan birga ro'yxatdan o'tgan 2-xizmat (service_id=109409). Click doim bizning
+# URL'imizga POST qiladi; service_id shu qiymatga mos kelsa, so'rovni
+# TOIFATEST_INTERNAL_URL'ga forward qilamiz.
+TOIFATEST_CLICK_SERVICE_ID = env.str("TOIFATEST_CLICK_SERVICE_ID", default="")
+TOIFATEST_INTERNAL_PROXY_KEY = env.str("TOIFATEST_INTERNAL_PROXY_KEY", default="")
+TOIFATEST_INTERNAL_URL = env.str("TOIFATEST_INTERNAL_URL", default="")
+
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
 
@@ -158,16 +200,20 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # Admin panel uchun ko'p tasklar bilan ishlash
 DATA_UPLOAD_MAX_NUMBER_FIELDS = 10000
 
-LOGIN_URL = '/mng-panel/login/'
+# /tg-panel/: Telegram ichida (sessiya tugagan bo'lsa ham) initData bilan avtomatik qayta login;
+# oddiy brauzerda darhol /mng-panel/login/?next=... ga yo'naltiradi (avvalgi xatti-harakat)
+LOGIN_URL = '/tg-panel/'
 
-# Session va CSRF sozlamalari (HTTP orqali ishlaydi)
-SESSION_COOKIE_SECURE = False
-SESSION_COOKIE_SAMESITE = 'Lax'
+# Session va CSRF sozlamalari. Sayt faqat HTTPS (nginx 80 → 443 redirect qiladi).
+# SameSite=None — Telegram Web (web.telegram.org) WebApp'ni iframe ichida ochadi,
+# Lax bo'lsa iframe ichida cookie yuborilmaydi va /tg-panel/ login ishlamaydi.
+SESSION_COOKIE_SECURE = True
+SESSION_COOKIE_SAMESITE = 'None'
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_AGE = 86400  # 1 kun
 
-CSRF_COOKIE_SECURE = False
-CSRF_COOKIE_SAMESITE = 'Lax'
+CSRF_COOKIE_SECURE = True
+CSRF_COOKIE_SAMESITE = 'None'
 CSRF_TRUSTED_ORIGINS = env.list(
     "CSRF_TRUSTED_ORIGINS",
     default=[
@@ -222,4 +268,18 @@ LOGGING = {
             "propagate": False,
         },
     },
+}
+
+AI_REQUEST_TIMEOUT = env.int("AI_REQUEST_TIMEOUT", default=240)  # Gemini bitta so'rovi (soniya)
+AI_WORKER_CONCURRENCY = env.int("AI_WORKER_CONCURRENCY", default=20)  # ai_worker parallel so'rovlari
+
+
+# Umumiy kesh (barcha gunicorn worker'lar bo'lishadi; LocMemCache har worker'da alohida edi)
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.filebased.FileBasedCache",
+        "LOCATION": "/var/tmp/vazifa_django_cache",
+        "TIMEOUT": 300,
+        "OPTIONS": {"MAX_ENTRIES": 20000},
+    }
 }

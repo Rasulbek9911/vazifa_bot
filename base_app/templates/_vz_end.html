@@ -1,0 +1,11 @@
+</div>
+<script>
+(function () {
+  var b = document.querySelectorAll('[data-vz-toggle]');
+  for (var i = 0; i < b.length; i++) b[i].addEventListener('click', function () {
+    var h = document.documentElement, t = h.getAttribute('data-vz') === 'dark' ? 'light' : 'dark';
+    h.setAttribute('data-vz', t); h.setAttribute('data-bs-theme', t);
+    try { localStorage.setItem('vz-theme', t); } catch (e) {}
+  });
+})();
+</script>
