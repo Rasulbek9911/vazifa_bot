@@ -231,6 +231,11 @@ def reactivate_course_membership(plan) -> list:
         # botda /start bossa, yangi kursga yozilish tugmasi chiqadi va havola beriladi.
         links.append("ℹ️ Guruh va kanal havolasini olish uchun botda /start ni bosing va kursni tanlang.")
     group_missing = (not membership.group_joined_at) or membership.group_left_at
+    if group and plan.stream_id and group.telegram_group_id:
+        # A'zolik (CourseMembership) butun kurs bo'yicha umumiy — talaba kursning boshqa guruhida bo'lsa,
+        # "kirgan" deb belgilanadi. Oqim guruhi uchun aynan o'sha guruhdagi jonli holat hal qiladi.
+        from .membership import _INSIDE
+        group_missing = get_chat_member_status(group.telegram_group_id, plan.student.telegram_id) not in _INSIDE
     if group and group.telegram_group_id and group_missing:
         link = create_one_time_invite_link(group.telegram_group_id)
         if link:

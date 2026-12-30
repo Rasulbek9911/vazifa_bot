@@ -82,7 +82,7 @@ def _balance_view(plan):
     deadline = plan.effective_deadline()
     deadline_str = deadline.strftime('%d.%m.%Y') if deadline else "—"
     text = (
-        f"💳 <b>To'lov — {plan.course.name}</b>\n\n"
+        f"💳 <b>To'lov — {plan.stream.name if plan.stream_id else plan.course.name}</b>\n\n"
         f"Jami narx: <b>{plan.total_amount:,} so'm</b>\n"
         f"To'langan: <b>{plan.paid_total():,} so'm</b>\n"
         f"Qoldiq: <b>{remaining:,} so'm</b>\n\n"
@@ -333,7 +333,7 @@ async def step_pay_custom(callback: types.CallbackQuery, state: FSMContext):
 @sync_to_async
 def _get_plan_by_id(plan_id):
     from base_app.models import PaymentPlan
-    return PaymentPlan.objects.select_related('student', 'course').filter(id=plan_id).first()
+    return PaymentPlan.objects.select_related('student', 'course', 'stream').filter(id=plan_id).first()
 
 
 @dp.message_handler(IsPrivate(), state=PaymentState.amount)
